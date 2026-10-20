@@ -6,6 +6,9 @@ Les options affichees dependent de la donnee d'entree (voir
 en 8 bits, rendu « tel qu'affiché », qualite JPEG, encodeur et qualite MP4.
 """
 
+import math
+
+import numpy as np
 from PySide6 import QtCore, QtWidgets
 
 from frameviewer.core.export_formats import (
@@ -40,6 +43,37 @@ _ENCODER_NOTES = {
 }
 
 _NO_FFMPEG_NOTE = "ffmpeg introuvable : installez-le pour H.264 / H.265 et le réglage de qualité."
+
+
+def _step_button(text, tip, step):
+    """Bouton -/+ a cote d'un champ numerique (meme style que l'histogramme)."""
+    button = QtWidgets.QToolButton()
+    button.setText(text)
+    button.setToolTip(tip)
+    button.setFixedSize(22, 22)
+    button.setFocusPolicy(QtCore.Qt.NoFocus)
+    button.setAutoRepeat(True)
+    button.setStyleSheet(
+        "QToolButton{background:#26262e;color:#ddd;border:1px solid #444;"
+        "border-radius:3px;font-size:13px;font-weight:bold;}"
+        "QToolButton:hover{border-color:#5aafff;color:#fff;}"
+        "QToolButton:pressed{background:#333340;}"
+    )
+    button.clicked.connect(step)
+    return button
+
+
+def _stepped(spin, less, more):
+    """Champ numerique sans fleches natives, encadre de boutons -/+."""
+    spin.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
+    box = QtWidgets.QWidget()
+    lay = QtWidgets.QHBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(3)
+    lay.addWidget(_step_button("-", less, spin.stepDown))
+    lay.addWidget(spin, 1)
+    lay.addWidget(_step_button("+", more, spin.stepUp))
+    return box
 
 
 class ExportFormatPanel(QtWidgets.QGroupBox):
@@ -115,6 +149,8 @@ class ExportFormatPanel(QtWidgets.QGroupBox):
             self._mapping.addItem(label, key)
         self._mapping.setToolTip(
             "+/- 3 sigma : moyenne +/- 3 écarts-types de chaque frame (comme le mode Auto).\n"
+            "+/- 3 sigma (séquence) : une seule fenêtre calculée sur toutes les frames "
+            "exportées, contraste constant (relit la séquence une fois de plus).\n"
             "Min / max : du plus petit au plus grand pixel de chaque frame.\n"
             "Pleine plage : toute la plage du type (0-65535 en 16 bits), sans étirement.\n"
             "Personnalisée : la même plage fixe pour toutes les frames."
@@ -122,15 +158,18 @@ class ExportFormatPanel(QtWidgets.QGroupBox):
         form.addRow("Passage en 8 bits :", self._mapping)
 
         lo, hi = float(window[0]), float(window[1])
-        self._lo = self._range_spin(lo)
-        self._hi = self._range_spin(hi)
+        self._lo = self._range_spin(lo, hi - lo)
+        self._hi = self._range_spin(hi, hi - lo)
         range_box = QtWidgets.QWidget()
         range_lay = QtWidgets.QHBoxLayout(range_box)
         range_lay.setContentsMargins(0, 0, 0, 0)
-        range_lay.addWidget(QtWidgets.QLabel("min"))
-        range_lay.addWidget(self._lo, 1)
-        range_lay.addWidget(QtWidgets.QLabel("max"))
-        range_lay.addWidget(self._hi, 1)
+        range_lay.setSpacing(3)
+        for name, spin, less, more in (
+            ("min", self._lo, "Diminuer le minimum", "Augmenter le minimum"),
+            ("max", self._hi, "Diminuer le maximum", "Augmenter le maximum"),
+        ):
+            range_lay.addWidget(QtWidgets.QLabel(name))
+            range_lay.addWidget(_stepped(spin, less, more), 1)
         form.addRow("Plage :", range_box)
         self._range_box = range_box
 
@@ -138,7 +177,8 @@ class ExportFormatPanel(QtWidgets.QGroupBox):
         self._jpeg_quality.setRange(1, 100)
         self._jpeg_quality.setValue(95)
         self._jpeg_quality.setToolTip("100 = meilleure qualité, fichier plus gros.")
-        form.addRow("Qualité JPEG :", self._jpeg_quality)
+        self._jpeg_box = _stepped(self._jpeg_quality, "Baisser la qualité", "Augmenter la qualité")
+        form.addRow("Qualité JPEG :", self._jpeg_box)
 
         has_ff = find_ffmpeg() is not None
         self._encoder = QtWidgets.QComboBox()
@@ -169,7 +209,8 @@ class ExportFormatPanel(QtWidgets.QGroupBox):
         self._fps.setDecimals(2)
         self._fps.setSuffix(" fps")
         self._fps.setValue(float(fps or 25.0))
-        form.addRow("Cadence :", self._fps)
+        self._fps_box = _stepped(self._fps, "Baisser la cadence", "Augmenter la cadence")
+        form.addRow("Cadence :", self._fps_box)
 
         self._note = QtWidgets.QLabel("")
         self._note.setWordWrap(True)
@@ -181,11 +222,21 @@ class ExportFormatPanel(QtWidgets.QGroupBox):
         self._as_viewed.toggled.connect(self._refresh)
         self._refresh()
 
-    @staticmethod
-    def _range_spin(value):
+    def _range_spin(self, value, span):
+        """Champ de plage sans fleches natives (boutons -/+ a cote, comme
+        l'histogramme), au pas adapte a l'ordre de grandeur des valeurs."""
         spin = QtWidgets.QDoubleSpinBox()
-        spin.setRange(-1e12, 1e12)
-        spin.setDecimals(3)
+        dtype = self._dtype
+        if dtype is not None and np.issubdtype(dtype, np.integer):
+            info = np.iinfo(dtype)
+            spin.setRange(float(info.min), float(info.max))
+            spin.setDecimals(0)
+            step = max(1.0, 10.0 ** math.floor(math.log10(max(span, 1.0) / 100.0)))
+        else:
+            spin.setRange(-1e12, 1e12)
+            spin.setDecimals(3)
+            step = max(0.001, 10.0 ** math.floor(math.log10(max(span, 1e-3) / 100.0)))
+        spin.setSingleStep(step)
         spin.setValue(value)
         return spin
 
@@ -248,12 +299,12 @@ class ExportFormatPanel(QtWidgets.QGroupBox):
         self._row(self._as_viewed, has_content and eight)
         self._row(self._mapping, mapping_on)
         self._row(self._range_box, mapping_on and self._mapping.currentData() == "custom")
-        self._row(self._jpeg_quality, fmt == "jpg")
+        self._row(self._jpeg_box, fmt == "jpg")
         self._row(self._encoder, is_video)
         ffmpeg_encoder = is_video and encoder in ("h264", "h265")
         self._row(self._crf, ffmpeg_encoder)
         self._row(self._speed, ffmpeg_encoder)
-        self._row(self._fps, is_video and not stream_copy)
+        self._row(self._fps_box, is_video and not stream_copy)
 
         if is_video:
             note = _ENCODER_NOTES.get(encoder, "")

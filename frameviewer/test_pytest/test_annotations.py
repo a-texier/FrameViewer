@@ -148,3 +148,58 @@ def test_yolo_track_export_is_one_based_and_positionally_stable(tmp_path):
     boxes, frames = yolo_to_ver(merged, output, 100, 100, ["vehicle"])
     assert (boxes, frames) == (1, 1)
     assert output.is_file()
+
+
+def test_box_thickness_is_shared_and_overridable():
+    import numpy as np
+
+    from frameviewer.core.annotations import (
+        box_thickness,
+        draw_annotation_boxes,
+        set_box_thickness,
+    )
+
+    box = [(0, 10, 10, 30, 30, 1, ())]
+    previous = box_thickness()
+    try:
+        set_box_thickness(1)
+        thin = draw_annotation_boxes(np.zeros((40, 40, 3), np.uint8), box, 40, 40)
+        set_box_thickness(99)  # borne haute
+        assert box_thickness() == 8
+        thick = draw_annotation_boxes(np.zeros((40, 40, 3), np.uint8), box, 40, 40, thickness=4)
+        assert np.count_nonzero(thin.any(axis=2)) < np.count_nonzero(thick.any(axis=2))
+    finally:
+        set_box_thickness(previous)
+
+
+def test_box_thickness_slider_follows_loaded_boxes(qapp, tmp_path):
+    import cv2
+    import numpy as np
+
+    from frameviewer.core.annotations import box_thickness
+    from frameviewer.core.sources import ImageSequenceSource
+    from frameviewer.ui.export_jobs import ExportSnapshot
+    from frameviewer.ui.main_window import MainWindow
+
+    paths = []
+    for index in range(2):
+        path = tmp_path / f"f{index}.png"
+        cv2.imwrite(str(path), np.zeros((60, 80, 3), np.uint8))
+        paths.append(str(path))
+    window = MainWindow()
+    try:
+        window.set_source(ImageSequenceSource(paths, directory=str(tmp_path)))
+        assert not window.box_thick_slider.isEnabled()
+        ver = tmp_path / "boxes.ver"
+        ver.write_text("1 1 10 10 40 40 1 car\n", encoding="utf-8")
+        window._apply_loaded_annotations(str(ver), load_annotations(ver, 80, 60), False, 1)
+        assert window.box_thick_slider.isEnabled()
+        window.box_thick_slider.setValue(1)
+        assert box_thickness() == 1 and window.box_thick_val.text() == "1 px"
+        snap = ExportSnapshot.from_engine(window)
+        window.box_thick_slider.setValue(5)
+        assert snap.box_thickness == 1  # l'export garde la valeur du lancement
+        snap.close()
+    finally:
+        window.box_thick_slider.setValue(2)
+        window.close()

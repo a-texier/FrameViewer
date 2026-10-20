@@ -220,28 +220,63 @@ def _is_identifier(text):
     return text.isidentifier()
 
 
+def _hint(text):
+    """Explication courte sous un champ de l'assistant."""
+    lbl = QtWidgets.QLabel(text)
+    lbl.setWordWrap(True)
+    lbl.setStyleSheet("color:#9ab; font-size:11px;")
+    return lbl
+
+
 class CodePluginWizard(QtWidgets.QDialog):
-    """Assistant de creation d'un plugin code : nom lisible, entree frame, et
-    N entrees fichiers designees par un NOM DE VARIABLE (identifiant Python).
-    Chaque entree deviendra self.<nom> dans le code genere."""
+    """Assistant de creation d'un plugin code : nom lisible, groupe optionnel,
+    entree frame, et N entrees fichiers designees par un NOM DE VARIABLE
+    (identifiant Python). Chaque entree deviendra self.<nom> dans le code
+    genere."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Nouveau plugin code")
-        self.resize(460, 420)
+        self.resize(500, 560)
         lay = QtWidgets.QVBoxLayout(self)
         form = QtWidgets.QFormLayout()
         self._name = QtWidgets.QLineEdit()
         self._name.setPlaceholderText("ex. BBox Viewer")
         form.addRow("Nom du plugin :", self._name)
+        self._group = QtWidgets.QLineEdit()
+        self._group.setPlaceholderText("optionnel, ex. Mesures")
+        form.addRow("Groupe :", self._group)
+        form.addRow(
+            "",
+            _hint(
+                "Range le plugin dans un bloc repliable du panneau, avec les "
+                "autres plugins du même groupe. Vide = plugin seul dans la "
+                "liste. Modifiable ensuite dans manifest.json, à côté de "
+                'plugin.py (clé "group").'
+            ),
+        )
         self._frame = QtWidgets.QLineEdit("Current Frame")
         form.addRow("Entrée frame courante :", self._frame)
+        form.addRow(
+            "",
+            _hint(
+                "Libellé de l'image courante, affiché dans la carte du plugin. "
+                "Rien à déposer : le viewer fournit lui-même le numéro de frame "
+                "au plugin (frame_idx dans render_overlay). Mettez le nom que "
+                "vos données donnent à l'indice d'image (ex. NumImage), sinon "
+                "gardez Current Frame."
+            ),
+        )
         lay.addLayout(form)
         lay.addWidget(
-            QtWidgets.QLabel(
-                "Entrées fichiers -- une variable par fichier à glisser-déposer.\n"
-                "Le nom doit être un identifiant Python (ex. csv_plots) : il "
-                "devient self.<nom> dans le code."
+            QtWidgets.QLabel("Entrées fichiers -- une variable par fichier à glisser-déposer.")
+        )
+        lay.addWidget(
+            _hint(
+                "Le nom doit être un identifiant Python (ex. csv_plots). Quand on "
+                "dépose un fichier sur cette entrée, le plugin reçoit son CHEMIN "
+                "complet dans self.<nom> (une chaîne, ou None si rien n'est "
+                "déposé) : à vous de l'ouvrir, par ex. open(self.csv_plots)."
             )
         )
         self._list = QtWidgets.QListWidget()
@@ -288,7 +323,12 @@ class CodePluginWizard(QtWidgets.QDialog):
             n = self._list.item(i).text().strip()
             if n and _is_identifier(n) and n not in names:
                 names.append(n)
-        return self._name.text(), self._frame.text(), [{"name": n} for n in names]
+        return (
+            self._name.text(),
+            self._frame.text(),
+            [{"name": n} for n in names],
+            self._group.text().strip(),
+        )
 
 
 def _eye_icon(open_eye):
@@ -539,6 +579,13 @@ class PluginCard(QtWidgets.QFrame):
         self._chk.setEnabled(self.lp.instance is not None)
         self._chk.toggled.connect(self._on_enable)
         head.addWidget(self._chk)
+        b_hide = QtWidgets.QToolButton()
+        b_hide.setObjectName(f"plugin_hide_{self.pid}")
+        b_hide.setIcon(_eye_icon(True))
+        b_hide.setAutoRaise(True)
+        b_hide.setToolTip("Masquer ce plugin (il passe inactif)")
+        b_hide.clicked.connect(lambda: self._panel.hide_plugins([self.pid], self))
+        head.addWidget(b_hide)
         b_edit = QtWidgets.QToolButton()
         b_edit.setIcon(_draft_icon())
         b_edit.setAutoRaise(True)
@@ -960,6 +1007,208 @@ _HELP_BUTTON_SS = (
     "QToolButton:pressed{background:#125789;}"
 )
 
+_HIDDEN_BUTTON_SS = (
+    "QToolButton{min-height:28px;padding:0 4px;border:1px solid #555;"
+    "border-radius:4px;background:#1e1e1e;color:#cdd6e0;}"
+    "QToolButton:hover{background:#2e2e2e;border-color:#888;}"
+)
+# Signale ou sont partis les plugins qu'on vient de masquer.
+_HIDDEN_BUTTON_FLASH_SS = (
+    "QToolButton{min-height:28px;padding:0 4px;border:1px solid #ffc061;"
+    "border-radius:4px;background:#e08a1e;color:white;font-weight:bold;}"
+)
+_FADE_MS = 350
+_FLASH_MS = 5000
+
+
+def _bold_label(text):
+    lbl = _ElidedPluginName(text)
+    f = lbl.font()
+    f.setBold(True)
+    lbl.setFont(f)
+    return lbl
+
+
+class _PluginGroupBlock(QtWidgets.QFrame):
+    """Bloc depliable qui range les plugins partageant la cle "group" du
+    manifest. L'oeil de l'en-tete masque tout le groupe."""
+
+    def __init__(self, panel, name, expanded):
+        super().__init__()
+        self._panel = panel
+        self.name = name
+        self.cards = []
+        self.setObjectName("PluginGroupBlock")
+        self.setStyleSheet(
+            "#PluginGroupBlock{border:1px solid #3a3a44; border-radius:6px;"
+            "background-color:#18191d;}"
+        )
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setSpacing(4)
+        head = QtWidgets.QHBoxLayout()
+        self._arrow = QtWidgets.QToolButton()
+        self._arrow.setObjectName(f"plugin_group_expand_{name}")
+        self._arrow.setAutoRaise(True)
+        self._arrow.clicked.connect(self.toggle)
+        head.addWidget(self._arrow)
+        title = QtWidgets.QLabel(name)
+        f = title.font()
+        f.setBold(True)
+        title.setFont(f)
+        head.addWidget(title)
+        self._count = QtWidgets.QLabel()
+        self._count.setStyleSheet("color:#9ab; font-size:11px;")
+        head.addWidget(self._count)
+        b_hide = QtWidgets.QToolButton()
+        b_hide.setObjectName(f"plugin_group_hide_{name}")
+        b_hide.setIcon(_eye_icon(True))
+        b_hide.setAutoRaise(True)
+        b_hide.setToolTip("Masquer tout le groupe (ses plugins passent inactifs)")
+        b_hide.clicked.connect(lambda: self._panel.hide_plugins(self.plugin_ids(), self))
+        head.addWidget(b_hide)
+        # L'oeil suit le nom : il reste visible meme quand des cartes larges
+        # font defiler la liste horizontalement.
+        head.addStretch(1)
+        lay.addLayout(head)
+        self._body = QtWidgets.QWidget()
+        self._body_lay = QtWidgets.QVBoxLayout(self._body)
+        self._body_lay.setContentsMargins(10, 0, 0, 0)
+        self._body_lay.setSpacing(6)
+        lay.addWidget(self._body)
+        self._show_body(expanded)
+
+    def add_card(self, card):
+        self._body_lay.addWidget(card)
+        self.cards.append(card)
+        self._count.setText(f"({len(self.cards)})")
+
+    def plugin_ids(self):
+        return [c.pid for c in self.cards]
+
+    def is_expanded(self):
+        return not self._body.isHidden()
+
+    def _show_body(self, on):
+        self._body.setVisible(on)
+        self._arrow.setArrowType(Qt.DownArrow if on else Qt.RightArrow)
+
+    def set_expanded(self, on):
+        self._show_body(on)
+        self._panel._remember_group_expanded(self.name, on)
+
+    def toggle(self):
+        self.set_expanded(not self.is_expanded())
+
+
+class HiddenPluginsDialog(QtWidgets.QDialog):
+    """Fenetre non bloquante des plugins masques, ranges comme dans le panneau
+    (seuls ou dans leur groupe). L'oeil barre les remet dans la liste."""
+
+    def __init__(self, panel):
+        super().__init__(panel._mw)
+        self._panel = panel
+        self.setObjectName("hidden_plugins_dialog")
+        self.setModal(False)
+        self.setWindowTitle(ui_text(panel, "Plugins masqués"))
+        self.resize(420, 360)
+        lay = QtWidgets.QVBoxLayout(self)
+        info = QtWidgets.QLabel()
+        info.setWordWrap(True)
+        info.setStyleSheet("color:#9ab;")
+        set_ui_text(info, "Cliquez sur l'oeil barré pour remettre un plugin dans la liste.")
+        lay.addWidget(info)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        holder = QtWidgets.QWidget()
+        self._rows_lay = QtWidgets.QVBoxLayout(holder)
+        self._rows_lay.setAlignment(Qt.AlignTop)
+        self._rows_lay.setSpacing(6)
+        scroll.setWidget(holder)
+        lay.addWidget(scroll, 1)
+
+    def rebuild(self):
+        _clear_sub(self._rows_lay)
+        hidden = self._panel.hidden_ids()
+        items = [lp for lp in self._panel._mw._plugin_loader.plugins if lp.plugin_id in hidden]
+        if not items:
+            empty = QtWidgets.QLabel()
+            empty.setStyleSheet("color:#888;")
+            set_ui_text(empty, "Aucun plugin masqué.")
+            self._rows_lay.addWidget(empty)
+            return
+        groups = {}
+        for lp in items:
+            if not lp.group:
+                self._rows_lay.addWidget(self._row(lp))
+                continue
+            body = groups.get(lp.group)
+            if body is None:
+                body = self._group(lp.group)
+                groups[lp.group] = body
+            body.addWidget(self._row(lp))
+
+    def _unhide_button(self, object_name, tooltip, pids_fn):
+        b = QtWidgets.QToolButton()
+        b.setObjectName(object_name)
+        b.setIcon(_eye_icon(False))
+        b.setAutoRaise(True)
+        b.setToolTip(ui_text(self._panel, tooltip))
+        b.clicked.connect(lambda: self._panel.show_plugins(pids_fn()))
+        return b
+
+    def _row(self, lp):
+        row = QtWidgets.QFrame()
+        row.setObjectName("HiddenPluginRow")
+        row.setStyleSheet(
+            "#HiddenPluginRow{border:1px solid #3a3a44; border-radius:6px;"
+            "background-color:#202126;}"
+        )
+        h = QtWidgets.QHBoxLayout(row)
+        h.setContentsMargins(6, 3, 3, 3)
+        h.addWidget(_bold_label(lp.name), 1)
+        if lp.kind == "graph":
+            tag = QtWidgets.QLabel()
+            tag.setStyleSheet("color:#9ab; font-size:11px;")
+            set_ui_text(tag, "Graphe")
+            h.addWidget(tag)
+        h.addWidget(
+            self._unhide_button(
+                f"plugin_unhide_{lp.plugin_id}",
+                "Remettre ce plugin dans la liste",
+                lambda pid=lp.plugin_id: [pid],
+            )
+        )
+        return row
+
+    def _group(self, name):
+        box = QtWidgets.QFrame()
+        box.setObjectName("HiddenPluginGroup")
+        box.setStyleSheet(
+            "#HiddenPluginGroup{border:1px solid #3a3a44; border-radius:6px;"
+            "background-color:#18191d;}"
+        )
+        v = QtWidgets.QVBoxLayout(box)
+        v.setContentsMargins(4, 4, 4, 4)
+        v.setSpacing(4)
+        head = QtWidgets.QHBoxLayout()
+        head.addWidget(_bold_label(name), 1)
+        loader = self._panel._mw._plugin_loader
+        head.addWidget(
+            self._unhide_button(
+                f"plugin_group_unhide_{name}",
+                "Remettre tout le groupe dans la liste",
+                lambda g=name: [lp.plugin_id for lp in loader.plugins if lp.group == g],
+            )
+        )
+        v.addLayout(head)
+        body = QtWidgets.QVBoxLayout()
+        body.setContentsMargins(10, 0, 0, 0)
+        body.setSpacing(4)
+        v.addLayout(body)
+        self._rows_lay.addWidget(box)
+        return body
+
 
 class PluginsPanel(QtWidgets.QWidget):
     """Contenu complet de l'onglet Plugins."""
@@ -969,7 +1218,14 @@ class PluginsPanel(QtWidgets.QWidget):
         self._mw = mw
         self._kind = "code"  # segment actif
         self._selected_pid = None
-        self._cards = []
+        self._cards = []  # toutes les cartes affichees, groupees ou non
+        self._blocks = []  # widgets de premier niveau : cartes seules + groupes
+        self._groups = {}  # nom de groupe -> _PluginGroupBlock
+        self._fade = None  # (animation, ids) d'un masquage en cours
+        self._hidden_dialog = None
+        self._flash_timer = QtCore.QTimer(self)
+        self._flash_timer.setSingleShot(True)
+        self._flash_timer.timeout.connect(self._end_flash)
         self._build()
 
     def _build(self):
@@ -993,6 +1249,24 @@ class PluginsPanel(QtWidgets.QWidget):
         self._b_graph.clicked.connect(lambda: self._set_kind("graph"))
         seg.addWidget(self._b_code, 1)
         seg.addWidget(self._b_graph, 1)
+        # Masques + aide en bout de ligne des segments : la rangee d'actions
+        # ci-dessous est deja pleine dans un panneau etroit.
+        self._b_hidden = QtWidgets.QToolButton()
+        self._b_hidden.setObjectName("plugins_hidden_button")
+        self._b_hidden.setIcon(_eye_icon(False))
+        self._b_hidden.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self._b_hidden.setStyleSheet(_HIDDEN_BUTTON_SS)
+        self._b_hidden.setToolTip("Plugins masqués : les voir et les remettre dans la liste.")
+        self._b_hidden.clicked.connect(self.open_hidden_dialog)
+        seg.addWidget(self._b_hidden)
+        b_help = QtWidgets.QToolButton()
+        b_help.setText("?")
+        b_help.setStyleSheet(_HELP_BUTTON_SS)
+        b_help.setToolTip(
+            "Aide : tous les hooks et objets api, par theme (le requis en vert), avec exemples."
+        )
+        b_help.clicked.connect(lambda: self._mw._open_plugin_help())
+        seg.addWidget(b_help)
         lay.addLayout(seg)
 
         row = QtWidgets.QHBoxLayout()
@@ -1016,14 +1290,6 @@ class PluginsPanel(QtWidgets.QWidget):
         )
         b_console.clicked.connect(lambda: self._mw._open_plugin_console())
         row.addWidget(b_console)
-        b_help = QtWidgets.QToolButton()
-        b_help.setText("?")
-        b_help.setStyleSheet(_HELP_BUTTON_SS)
-        b_help.setToolTip(
-            "Aide : tous les hooks et objets api, par theme (le requis en vert), avec exemples."
-        )
-        b_help.clicked.connect(lambda: self._mw._open_plugin_help())
-        row.addWidget(b_help)
         lay.addLayout(row)
 
         self._scroll = QtWidgets.QScrollArea()
@@ -1033,15 +1299,50 @@ class PluginsPanel(QtWidgets.QWidget):
         self._holder_lay.setSpacing(6)
         self._holder_lay.addStretch(1)
         self._scroll.setWidget(self._holder)
-        lay.addWidget(self._scroll, 1)
+        self._scroll.setMinimumHeight(80)
 
+        # Bas : resume + elements du plugin selectionne, defilables. Un plugin
+        # peut declarer beaucoup d'elements : sans defilement, ils sortaient
+        # de l'ecran sur un petit moniteur.
+        bottom = QtWidgets.QWidget()
+        bottom.setMinimumHeight(70)
+        bl = QtWidgets.QVBoxLayout(bottom)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(6)
         self._summary = QtWidgets.QLabel("")
         self._summary.setStyleSheet("color:#9ab; font-size:11px;")
         self._summary.setWordWrap(True)
-        lay.addWidget(self._summary)
+        bl.addWidget(self._summary)
         self._elem_box = QtWidgets.QGroupBox("Éléments affichés (plugin sélectionné)")
-        self._elem_lay = QtWidgets.QVBoxLayout(self._elem_box)
-        lay.addWidget(self._elem_box)
+        box_lay = QtWidgets.QVBoxLayout(self._elem_box)
+        box_lay.setContentsMargins(4, 4, 4, 4)
+        self._elem_scroll = QtWidgets.QScrollArea()
+        self._elem_scroll.setWidgetResizable(True)
+        self._elem_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        elem_holder = QtWidgets.QWidget()
+        self._elem_lay = QtWidgets.QVBoxLayout(elem_holder)
+        self._elem_lay.setAlignment(Qt.AlignTop)
+        self._elem_scroll.setWidget(elem_holder)
+        box_lay.addWidget(self._elem_scroll)
+        bl.addWidget(self._elem_box, 1)
+
+        # Poignee entre la liste et les elements : taille memorisee par
+        # utilisateur. Aucune des deux zones ne peut etre ecrasee a zero.
+        self._split = QtWidgets.QSplitter(Qt.Vertical)
+        self._split.setObjectName("plugins_splitter")
+        self._split.setChildrenCollapsible(False)
+        self._split.setHandleWidth(7)
+        self._split.setStyleSheet(
+            "QSplitter::handle{background:#2a2c33; border-radius:2px;}"
+            "QSplitter::handle:hover{background:#4a90d9;}"
+        )
+        self._split.addWidget(self._scroll)
+        self._split.addWidget(bottom)
+        self._split.setStretchFactor(0, 3)
+        self._split.setStretchFactor(1, 1)
+        lay.addWidget(self._split, 1)
+        self._restore_splitter()
+        self._split.splitterMoved.connect(self._save_splitter)
 
     # ---- segments ----
     def _set_kind(self, kind):
@@ -1098,21 +1399,169 @@ class PluginsPanel(QtWidgets.QWidget):
 
     # ---- rafraichissement ----
     def refresh(self):
-        for c in self._cards:
-            c.setParent(None)
-            c.deleteLater()
+        if self._fade is not None:
+            # Un rebuild pendant le fondu detruit le widget anime : on termine
+            # le masquage tout de suite au lieu de le perdre.
+            anim, pids = self._fade
+            self._fade = None
+            anim.stop()
+            self._store_hidden(self.hidden_ids() | set(pids))
+            self._deactivate(pids)
+        for w in self._blocks:
+            w.setParent(None)
+            w.deleteLater()
+        self._blocks = []
         self._cards = []
+        self._groups = {}
         loader = self._mw._plugin_loader
-        shown = [lp for lp in loader.plugins if lp.kind == self._kind]
-        for lp in shown:
-            card = PluginCard(self, lp)
-            self._holder_lay.insertWidget(self._holder_lay.count() - 1, card)
-            self._cards.append(card)
+        hidden = self.hidden_ids()
+        expanded = set(self._settings_list("plugins_expanded_groups"))
+        of_kind = [lp for lp in loader.plugins if lp.kind == self._kind]
+        shown = [lp for lp in of_kind if lp.plugin_id not in hidden]
+        # Un groupe se place au rang de son premier membre, masque ou non : il
+        # ne bouge pas quand on masque ou remet un de ses plugins.
+        slots = []
+        for lp in of_kind:
+            slot = lp.group or lp.plugin_id
+            if slot not in slots:
+                slots.append(slot)
+        for slot in slots:
+            members = [lp for lp in shown if (lp.group or lp.plugin_id) == slot]
+            if not members:
+                continue
+            group = members[0].group
+            block = None
+            if group:
+                block = _PluginGroupBlock(self, group, group in expanded)
+                self._groups[group] = block
+                self._add_block(block)
+            for lp in members:
+                card = PluginCard(self, lp)
+                self._cards.append(card)
+                if block is None:
+                    self._add_block(card)
+                else:
+                    block.add_card(card)
         if self._selected_pid not in [lp.plugin_id for lp in shown] and shown:
             self._selected_pid = shown[0].plugin_id
         for c in self._cards:
             c.set_selected(c.pid == self._selected_pid)
         self.update_summary()
+        n_hidden = len([lp for lp in loader.plugins if lp.plugin_id in hidden])
+        self._b_hidden.setText(str(n_hidden) if n_hidden else "")
+        if self._hidden_dialog is not None:
+            self._hidden_dialog.rebuild()
+
+    def _add_block(self, widget):
+        self._holder_lay.insertWidget(self._holder_lay.count() - 1, widget)
+        self._blocks.append(widget)
+
+    # ---- masquage (memorise par utilisateur dans settings.ini) ----
+    def _settings_list(self, key):
+        val = self._mw._plugin_settings().value(key, [])
+        if isinstance(val, str):
+            return [val] if val else []
+        return [str(v) for v in (val or [])]
+
+    def hidden_ids(self):
+        return set(self._settings_list("plugins_hidden"))
+
+    def _store_hidden(self, ids):
+        self._mw._plugin_settings().setValue("plugins_hidden", sorted(ids))
+
+    def hide_plugins(self, pids, widget=None):
+        """Masque `pids` : ils passent inactifs et quittent la liste. Avec un
+        `widget`, il s'efface en fondu avant que la liste ne se rebatisse."""
+        pids = [p for p in pids if p]
+        if not pids or self._fade is not None:
+            return
+        if widget is None:
+            self._apply_hide(pids)
+            return
+        widget.setEnabled(False)
+        effect = QtWidgets.QGraphicsOpacityEffect(widget)
+        widget.setGraphicsEffect(effect)
+        anim = QtCore.QPropertyAnimation(effect, b"opacity", self)
+        anim.setDuration(_FADE_MS)
+        anim.setStartValue(1.0)
+        anim.setEndValue(0.0)
+        anim.setEasingCurve(QtCore.QEasingCurve.InOutQuad)
+        anim.finished.connect(self._finish_fade)
+        self._fade = (anim, pids)
+        anim.start()
+
+    def _finish_fade(self):
+        if self._fade is None:
+            return
+        _anim, pids = self._fade
+        self._fade = None
+        self._apply_hide(pids)
+
+    def _apply_hide(self, pids):
+        self._store_hidden(self.hidden_ids() | set(pids))
+        self._deactivate(pids)
+        self.refresh()
+        self._flash_timer.start(_FLASH_MS)
+        self._b_hidden.setStyleSheet(_HIDDEN_BUTTON_FLASH_SS)
+
+    def _deactivate(self, pids):
+        loader = self._mw._plugin_loader
+        changed = False
+        for pid in pids:
+            if pid in loader.enabled_ids():
+                loader.set_enabled(pid, False)
+                changed = True
+            dock = getattr(self._mw, "_plugin_docks", {}).get(pid)
+            if dock is not None:
+                dock.hide()
+        if changed:
+            self._mw._save_enabled_plugin_ids()
+            self._mw._repaint_views()
+
+    def _end_flash(self):
+        self._b_hidden.setStyleSheet(_HIDDEN_BUTTON_SS)
+
+    def show_plugins(self, pids):
+        """Remet `pids` dans la liste (a sa place, ou dans son groupe). Ils
+        restent inactifs : on les reactive a la main."""
+        self._store_hidden(self.hidden_ids() - set(pids))
+        self.refresh()
+
+    def reveal(self, plugin_id):
+        """Rend la carte d'un plugin atteignable : demasque, deplie son groupe."""
+        if plugin_id in self.hidden_ids():
+            self.show_plugins([plugin_id])
+        for block in self._groups.values():
+            if plugin_id in block.plugin_ids() and not block.is_expanded():
+                block.set_expanded(True)
+
+    def open_hidden_dialog(self):
+        if self._hidden_dialog is None:
+            self._hidden_dialog = HiddenPluginsDialog(self)
+        self._hidden_dialog.rebuild()
+        self._hidden_dialog.show()
+        self._hidden_dialog.raise_()
+        self._hidden_dialog.activateWindow()
+
+    # ---- groupes depliables et poignee de la zone elements ----
+    def _remember_group_expanded(self, name, on):
+        names = set(self._settings_list("plugins_expanded_groups"))
+        if on:
+            names.add(name)
+        else:
+            names.discard(name)
+        self._mw._plugin_settings().setValue("plugins_expanded_groups", sorted(names))
+
+    def _restore_splitter(self):
+        state = self._mw._plugin_settings().value("plugins_panel/splitter")
+        if isinstance(state, (QtCore.QByteArray, bytes)) and len(state):
+            self._split.restoreState(QtCore.QByteArray(state))
+        else:
+            # Proportions, remises a l'echelle de la hauteur reelle a l'affichage.
+            self._split.setSizes([700, 300])
+
+    def _save_splitter(self, *_args):
+        self._mw._plugin_settings().setValue("plugins_panel/splitter", self._split.saveState())
 
     def update_summary(self):
         lp = self.selected_lp()

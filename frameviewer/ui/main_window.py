@@ -36,8 +36,10 @@ from frameviewer import __version__
 from frameviewer.core.annotations import (
     _ann_color,
     _rotate_box_coords,
+    BOX_THICKNESS_RANGE,
     bake_sidecar_overlays,
     draw_annotation_boxes,
+    set_box_thickness,
 )
 from frameviewer.core.constants import COLORMAPS, IMAGE_EXTS, SIGNED_DIFF_LUT, VIDEO_EXTS
 from frameviewer.core.export_formats import Mp4Writer
@@ -81,6 +83,7 @@ from frameviewer.ui.i18n import (
 )
 from frameviewer.ui.layer_export_dialog import LayerExportDialog
 from frameviewer.ui.link_views_dialog import LinkViewsDialog
+from frameviewer.ui.reveal import reveal_path
 from frameviewer.ui.yolo_convert_dialog import YoloConvertDialog
 from frameviewer.ui.multiview import BaseViewFrame, FrameSlider, PrimaryFrame, SplitCanvas
 from frameviewer.ui.shortcuts import (
@@ -816,6 +819,29 @@ class MainWindow(QtWidgets.QMainWindow):
         self.layer_list.itemChanged.connect(self._on_layer_item_changed)
         self.layer_list.installEventFilter(self)
         xv.addWidget(self.layer_list)
+
+        # epaisseur du trait des boites .ver / YOLO (toutes les vues)
+        thick_row = QtWidgets.QHBoxLayout()
+        self.box_thick_lbl = QtWidgets.QLabel("Épaisseur des boîtes :")
+        thick_row.addWidget(self.box_thick_lbl)
+        self.box_thick_slider = QtWidgets.QSlider(Qt.Horizontal)
+        self.box_thick_slider.setObjectName("box_thickness")
+        self.box_thick_slider.setRange(*BOX_THICKNESS_RANGE)
+        self.box_thick_slider.setValue(2)
+        self.box_thick_slider.setPageStep(1)
+        self.box_thick_slider.setToolTip(
+            "Épaisseur du trait des boîtes .ver / YOLO, dans toutes les vues\n"
+            "et dans les exports « tel qu'affiché ». Un trait fin laisse voir\n"
+            "les petits objets. Actif quand la vue a des boîtes chargées."
+        )
+        self.box_thick_slider.valueChanged.connect(self._on_box_thickness)
+        thick_row.addWidget(self.box_thick_slider, 1)
+        self.box_thick_val = QtWidgets.QLabel("2 px")
+        self.box_thick_val.setMinimumWidth(34)
+        thick_row.addWidget(self.box_thick_val)
+        for w in (self.box_thick_lbl, self.box_thick_slider, self.box_thick_val):
+            w.setEnabled(False)  # actif des qu'un .ver est charge
+        xv.addLayout(thick_row)
 
         self.export_layers_btn = self._btn(
             "Export custom des calques...", self._open_layer_export_dialog
@@ -2559,9 +2585,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _update_history_list(self):
         self.hist_list.clear()
-        for name, kind, _arg, bit_label, is_color in self._history:
+        for index, (name, kind, _arg, bit_label, is_color) in enumerate(self._history):
             item = QtWidgets.QListWidgetItem()
-            row = _HistRow(self._hist_row_text(name, kind, bit_label), is_color)
+            path = self._history_path_at(index)
+            row = _HistRow(
+                self._hist_row_text(name, kind, bit_label),
+                is_color,
+                on_reveal=(lambda _c=False, p=path: reveal_path(p)) if path else None,
+            )
             item.setSizeHint(row.sizeHint())
             self.hist_list.addItem(item)
             self.hist_list.setItemWidget(item, row)
@@ -3872,6 +3903,9 @@ labels/frame_05000.txt
                 child.setForeground(0, QtGui.QColor(c[2], c[1], c[0]))
                 parent.addChild(child)
         self.layer_list.blockSignals(False)
+        has_boxes = bool(groups)
+        for w in (self.box_thick_lbl, self.box_thick_slider, self.box_thick_val):
+            w.setEnabled(has_boxes)
 
     def _on_layer_item_changed(self, item, column=0):
         i = item.data(0, Qt.UserRole)
@@ -3895,6 +3929,16 @@ labels/frame_05000.txt
             self.layer_list.blockSignals(False)
         if self._raw is not None:
             self._display()
+
+    def _on_box_thickness(self, px):
+        set_box_thickness(px)
+        self.box_thick_val.setText(f"{px} px")
+        if self._raw is not None:
+            self._display()
+        for view in self._split_canvas.satellites():
+            render = getattr(view, "_render", None)
+            if render is not None:
+                render()
 
     def _layers_set_all(self, visible):
         for L in self._layers:
@@ -4069,6 +4113,7 @@ labels/frame_05000.txt
             ("filter_invert", self.flt_invert_chk),
             ("filter_clahe", self.flt_clahe_chk),
             ("show_overlays", self.overlay_chk),
+            ("box_thickness", self.box_thick_slider),
         )
 
     @staticmethod
@@ -4401,15 +4446,8 @@ labels/frame_05000.txt
         lp = self._plugin_by_id(pid)
         if lp is not None:
             names = [i["name"] for i in st["inputs"]]
-            _manifest.save(
-                lp.folder,
-                {
-                    "name": lp.manifest.get("name", pid),
-                    "kind": lp.manifest.get("kind", "code"),
-                    "frame_input": lp.manifest.get("frame_input", "Current Frame"),
-                    "inputs": [{"name": n} for n in names],
-                },
-            )
+            # Keep every other manifest key (group, element_keys...).
+            _manifest.save(lp.folder, {**lp.manifest, "inputs": [{"name": n} for n in names]})
             lp.manifest = _manifest.load(lp.folder)
             self._inject_input_attr(lp.folder, varname)
         self._save_plugin_state()
@@ -4430,15 +4468,8 @@ labels/frame_05000.txt
         lp = self._plugin_by_id(pid)
         if lp is not None:
             names = [i["name"] for i in st["inputs"]]
-            _manifest.save(
-                lp.folder,
-                {
-                    "name": lp.manifest.get("name", pid),
-                    "kind": lp.manifest.get("kind", "code"),
-                    "frame_input": lp.manifest.get("frame_input", "Current Frame"),
-                    "inputs": [{"name": n} for n in names],
-                },
-            )
+            # Keep every other manifest key (group, element_keys...).
+            _manifest.save(lp.folder, {**lp.manifest, "inputs": [{"name": n} for n in names]})
             lp.manifest = _manifest.load(lp.folder)
             self._remove_input_attr(lp.folder, varname)
         self._save_plugin_state()
@@ -4646,7 +4677,7 @@ labels/frame_05000.txt
         dlg = CodePluginWizard(self)
         if not dlg.exec():
             return
-        name, frame_input, inputs = dlg.result_values()
+        name, frame_input, inputs, group = dlg.result_values()
         if not name.strip():
             return
         slug = re.sub(r"[^a-zA-Z0-9_]", "_", name.strip().lower())
@@ -4670,6 +4701,7 @@ labels/frame_05000.txt
                 "kind": "code",
                 "frame_input": frame_input.strip() or "Current Frame",
                 "inputs": inputs,
+                "group": group,
             },
         )
         write_code_plugin_template(folder, slug, name.strip(), inputs)

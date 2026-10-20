@@ -26,6 +26,7 @@ except ImportError:
 
 
 from frameviewer.ui import icons
+from frameviewer.ui.reveal import reveal_path
 from frameviewer.ui.video_widget import VideoWidget, probe_text
 
 
@@ -129,13 +130,40 @@ class InfoBar(QtWidgets.QLabel):
     """
 
     SEPARATOR = "  |  "
+    ICON_SIZE = 11
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("view_info_bar")
         self.setStyleSheet("background:#141418; color:#8a8a95; font-size:9px; padding:0px 4px;")
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self.setMouseTracking(True)
         self._full = ""
+
+    def path(self):
+        path, sep, _facts = self._full.partition(self.SEPARATOR)
+        return path if sep else ""
+
+    def _icon_rect(self):
+        """Zone cliquable de l'icone explorateur, devant le chemin."""
+        if not self.path():
+            return QtCore.QRect()
+        r = self.contentsRect().adjusted(4, 1, -4, -1)
+        half = r.height() // 2
+        size = min(self.ICON_SIZE, max(6, half))
+        return QtCore.QRect(r.left(), r.top() + (half - size) // 2, size, size)
+
+    def mouseMoveEvent(self, e):
+        on_icon = self._icon_rect().contains(e.position().toPoint())
+        self.setCursor(Qt.PointingHandCursor if on_icon else Qt.ArrowCursor)
+        super().mouseMoveEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self._icon_rect().contains(e.position().toPoint()):
+            reveal_path(self.path())
+            e.accept()
+            return
+        super().mousePressEvent(e)
 
     def set_info(self, text):
         self._full = text or ""
@@ -158,8 +186,9 @@ class InfoBar(QtWidgets.QLabel):
         path, sep, facts = self._full.partition(self.SEPARATOR)
         if not sep:
             path, facts = "", self._full
+        indent = self.ICON_SIZE + 4 if path else 0
         return (
-            fm.elidedText(path, Qt.ElideLeft, width),
+            fm.elidedText(path, Qt.ElideLeft, max(0, width - indent)),
             fm.elidedText(facts, Qt.ElideRight, width),
         )
 
@@ -169,8 +198,19 @@ class InfoBar(QtWidgets.QLabel):
         p.setPen(self.palette().color(QtGui.QPalette.WindowText))
         top, bottom = self._display_lines(r.width())
         half = r.height() // 2
+        indent = 0
+        icon_rect = self._icon_rect()
+        if not icon_rect.isEmpty():
+            # petite icone explorateur devant le chemin (clic = ouvrir)
+            color = self.palette().color(QtGui.QPalette.WindowText)
+            p.drawPixmap(
+                icon_rect, icons.pixmap("folder", icon_rect.width() * 2, color.name(), 1.6)
+            )
+            indent = icon_rect.width() + 4
         p.drawText(
-            QtCore.QRect(r.left(), r.top(), r.width(), half), Qt.AlignVCenter | Qt.AlignLeft, top
+            QtCore.QRect(r.left() + indent, r.top(), r.width() - indent, half),
+            Qt.AlignVCenter | Qt.AlignLeft,
+            top,
         )
         p.drawText(
             QtCore.QRect(r.left(), r.top() + half, r.width(), r.height() - half),

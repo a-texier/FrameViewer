@@ -15,15 +15,22 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import math
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
 
 from frameviewer.core.feature_registry import operation_for_kind
 from frameviewer.core.io_utils import imwrite_unicode
-from frameviewer.core.pipeline import auto_window_sigma, finite_range, to_intensity, window8
+from frameviewer.core.pipeline import (
+    _finite_values,
+    auto_window_sigma,
+    finite_range,
+    to_intensity,
+    window8,
+)
 
 SpecializedWriter = operation_for_kind("sequence_format", "writer")
 type_img_for_dtype = operation_for_kind("sequence_format", "type_for_dtype")
@@ -41,6 +48,7 @@ FORMAT_CHOICES = (
 
 MAPPING_CHOICES = (
     ("sigma", "Moyenne +/- 3 sigma (par frame)"),
+    ("sigma_all", "Moyenne +/- 3 sigma (toute la séquence exportée)"),
     ("minmax", "Min / max (par frame)"),
     ("full", "Pleine plage du type (ex. 0-65535)"),
     ("custom", "Plage personnalisée (min / max)"),
@@ -227,6 +235,54 @@ def to_native(raw, fmt):
     elif fmt == "tiff" and data.dtype not in _TIFF_DTYPES:
         data = data.astype(np.float64)
     return data
+
+
+class SequenceStats:
+    """Moyenne / ecart-type cumules sur toutes les frames d'un export, pour
+    une fenetre +/- 3 sigma commune (le contraste ne varie plus d'une frame
+    a l'autre). Les valeurs sont centrees sur la moyenne de la 1re frame
+    pour garder la precision du cumul des carres en 16 bits."""
+
+    def __init__(self):
+        self.count = 0
+        self._shift = None
+        self._sum = 0.0
+        self._sum_sq = 0.0
+        self.low = math.inf
+        self.high = -math.inf
+
+    def add(self, raw):
+        values = _finite_values(to_intensity(_squeeze(raw)), np.float64)
+        if values.size == 0:
+            return
+        if self._shift is None:
+            self._shift = float(values.mean())
+        centered = values - self._shift
+        self.count += values.size
+        self._sum += float(centered.sum())
+        self._sum_sq += float(np.dot(centered, centered))
+        self.low = min(self.low, float(values.min()))
+        self.high = max(self.high, float(values.max()))
+
+    def window(self, n_sigma=3.0):
+        if not self.count:
+            return 0.0, 1.0
+        mean = self._sum / self.count
+        sigma = math.sqrt(max(0.0, self._sum_sq / self.count - mean * mean))
+        mean += self._shift
+        lo = max(self.low, mean - n_sigma * sigma)
+        hi = min(self.high, mean + n_sigma * sigma)
+        return (lo, hi) if hi > lo else (lo, lo + 1.0)
+
+
+def needs_sequence_pass(spec: ExportSpec) -> bool:
+    """La regle choisie demande-t-elle une passe de statistiques prealable ?"""
+    return spec.eight_bit and not spec.renders_view and spec.mapping == "sigma_all"
+
+
+def with_sequence_window(spec: ExportSpec, stats: SequenceStats) -> ExportSpec:
+    """Meme export, avec la fenetre commune fixee comme plage personnalisee."""
+    return replace(spec, mapping="custom", custom_range=stats.window())
 
 
 def convert_frame(raw, spec: ExportSpec):

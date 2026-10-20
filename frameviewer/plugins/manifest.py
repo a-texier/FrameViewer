@@ -76,6 +76,11 @@ def normalize(data, folder):
     }
     if elem_keys:
         out["element_keys"] = elem_keys
+    # Optional display group: plugins sharing it are folded into one block of
+    # the plugin panel. Absent or blank means a standalone plugin.
+    group = data.get("group")
+    if isinstance(group, str) and group.strip():
+        out["group"] = group.strip()[:60]
     return out
 
 

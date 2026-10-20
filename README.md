@@ -38,7 +38,7 @@ plugin author's control.
 
 | Area | Capabilities |
 | --- | --- |
-| **Media and navigation** | Open individual images, naturally ordered image folders, videos and raw YUV streams from the toolbar, command line or drag and drop. Scrub the timeline, enter a frame number, step frame by frame, play, loop, control audio and monitor the effective frame rate. |
+| **Media and navigation** | Open individual images, naturally ordered image folders, videos, raw YUV streams and FITS image files from the toolbar, command line or drag and drop. Scrub the timeline, enter a frame number, step frame by frame, play, loop, control audio and monitor the effective frame rate. |
 | **Multimodal multi-view** | Display one to four heterogeneous sources in single, side-by-side, stacked, three-column or 2x2 layouts. Use temporal comparison or alpha fusion, keep views independent, or link frame navigation, zoom and pan with per-view starting offsets and safe common playback limits. |
 | **Display pipeline** | Apply per-view black/white windowing, automatic, min/max, full-range or fixed contrast, built-in color maps, custom 3D LUTs, CLAHE, sharpening, edge detection, inversion and 90-degree rotation. Select a reduced display resolution for heavy or remote datasets without changing the source data. |
 | **Inspection and measurement** | Zoom, pan and auto-fit precisely. Draw a ROI and inspect its crop, histogram, minimum, maximum, mean, standard deviation and median. Compute a 2D FFT, export a line profile, measure distance and angle, compare frames temporally and use a configurable crosshair. |

@@ -23,6 +23,7 @@ from PySide6 import QtCore
 
 from frameviewer.core.annotations import (
     _rotate_box_coords,
+    box_thickness,
     bake_sidecar_overlays,
     draw_annotation_boxes,
 )
@@ -81,6 +82,7 @@ class ExportSnapshot:
         self.view_key = view_key
         self.annot_path = annot_path or ""
         self._native_dims = None
+        self.box_thickness = box_thickness()
 
     # -- construction ---------------------------------------------------------
     @classmethod
@@ -236,7 +238,15 @@ class ExportSnapshot:
         if self.show_overlays:
             annots = self.visible_annotations(idx)
             if annots:
-                out = draw_annotation_boxes(out, annots, w0, h0, rotation=self.rotation, scale=1.0)
+                out = draw_annotation_boxes(
+                    out,
+                    annots,
+                    w0,
+                    h0,
+                    rotation=self.rotation,
+                    scale=1.0,
+                    thickness=self.box_thickness,
+                )
             if self.overlays and self._sidecar_visible():
                 key = idx + self.sidecar_offset if self.engine else idx
                 graphs = list(self.overlays.get(key, []))

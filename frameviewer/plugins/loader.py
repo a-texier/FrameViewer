@@ -245,6 +245,11 @@ class LoadedPlugin:
     def name(self):
         return self.instance.name if self.instance is not None else self.plugin_id
 
+    @property
+    def group(self):
+        """Display group from the manifest, "" for a standalone plugin."""
+        return self.manifest.get("group", "")
+
 
 class PluginLoader:
     """Own plugin discovery, execution, state, and error isolation."""

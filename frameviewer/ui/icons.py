@@ -174,6 +174,12 @@ def _doc(p):
         p.drawLine(6, y, 12 if y < 13 else 10, y)
 
 
+def _folder(p):
+    # dossier ouvert : onglet + rabat
+    p.drawPolygon(QtGui.QPolygonF(_pt([(2, 4.5), (7, 4.5), (8.5, 6), (15, 6), (15, 15), (2, 15)])))
+    p.drawLine(QtCore.QPointF(2, 8.5), QtCore.QPointF(15, 8.5))
+
+
 def _crop(p):
     # cadre de rognage / ROI (equerres)
     p.drawLine(5, 2.5, 5, 15.5)
@@ -355,6 +361,7 @@ _DRAW = {
     "film": _film,
     "trash": _trash,
     "doc": _doc,
+    "folder": _folder,
     "crop": _crop,
     "roi": _roi,
     "scissors": _scissors,

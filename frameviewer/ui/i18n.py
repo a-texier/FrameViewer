@@ -183,6 +183,15 @@ EXACT_ENGLISH = {
     "+ Plugin Code": "+ Code plugin",
     "Importer": "Import",
     "Actualiser": "Refresh",
+    "Masquer ce plugin (il passe inactif)": "Hide this plugin (it becomes inactive)",
+    "Masquer tout le groupe (ses plugins passent inactifs)": "Hide the whole group (its plugins become inactive)",
+    "Plugins masqués : les voir et les remettre dans la liste.": "Hidden plugins: view them and put them back in the list.",
+    "Plugins masqués": "Hidden plugins",
+    "Cliquez sur l'oeil barré pour remettre un plugin dans la liste.": "Click the crossed-out eye to put a plugin back in the list.",
+    "Aucun plugin masqué.": "No hidden plugin.",
+    "Graphe": "Graph",
+    "Remettre ce plugin dans la liste": "Put this plugin back in the list",
+    "Remettre tout le groupe dans la liste": "Put the whole group back in the list",
     "Éléments affichés (plugin sélectionné)": "Displayed elements (selected plugin)",
     "Elements affiches (plugin selectionne)": "Displayed elements (selected plugin)",
     "Le plugin sélectionné ne déclare pas d'éléments.": "The selected plugin declares no elements.",
@@ -690,6 +699,12 @@ EXACT_ENGLISH = {
     "Comprendre les bibliothèques des plugins et les méthodes de debug dans FrameViewer ou VS Code.": "Understand plugin libraries and debugging methods in FrameViewer or VS Code.",
     "Vert = <b>REQUIS</b>. En dessous, les hooks a definir et les objets api.xxx a appeler, par theme. Chaque entree : a quoi ca sert + un exemple ultra simple. (Pour inserer du code, utilise l'editeur.)": "Green = <b>REQUIRED</b>. Below are hooks to define and api.xxx objects to call, grouped by topic. Each entry explains its purpose and gives a minimal example. Use the editor to insert code.",
     "Entrées fichiers -- une variable par fichier à glisser-déposer.\nLe nom doit être un identifiant Python (ex. csv_plots) : il devient self.<nom> dans le code.": "File inputs -- one variable per dropped file.\nThe name must be a Python identifier (for example csv_plots); it becomes self.<name> in code.",
+    "Entrées fichiers -- une variable par fichier à glisser-déposer.": "File inputs -- one variable per dropped file.",
+    "Groupe :": "Group:",
+    "optionnel, ex. Mesures": "optional, e.g. Measurements",
+    'Range le plugin dans un bloc repliable du panneau, avec les autres plugins du même groupe. Vide = plugin seul dans la liste. Modifiable ensuite dans manifest.json, à côté de plugin.py (clé "group").': 'Puts the plugin in a collapsible block of the panel, with the other plugins of the same group. Empty = standalone plugin in the list. Editable later in manifest.json, next to plugin.py ("group" key).',
+    "Libellé de l'image courante, affiché dans la carte du plugin. Rien à déposer : le viewer fournit lui-même le numéro de frame au plugin (frame_idx dans render_overlay). Mettez le nom que vos données donnent à l'indice d'image (ex. NumImage), sinon gardez Current Frame.": "Label of the current image, shown in the plugin card. Nothing to drop: the viewer passes the frame number to the plugin itself (frame_idx in render_overlay). Use the name your data gives to the image index (e.g. NumImage), otherwise keep Current Frame.",
+    "Le nom doit être un identifiant Python (ex. csv_plots). Quand on dépose un fichier sur cette entrée, le plugin reçoit son CHEMIN complet dans self.<nom> (une chaîne, ou None si rien n'est déposé) : à vous de l'ouvrir, par ex. open(self.csv_plots).": "The name must be a Python identifier (e.g. csv_plots). When a file is dropped on this input, the plugin receives its full PATH in self.<name> (a string, or None when nothing is dropped): open it yourself, e.g. open(self.csv_plots).",
     "Écrit à côté du clip, ré-indexés sur la plage IN→OUT :\n• les calques SIDECAR (overlays.sidecar)\n• les annotations .ver / YOLO": "Write beside the clip, re-indexed to the IN→OUT range:\n• SIDECAR layers (overlays.sidecar)\n• .ver / YOLO annotations",
     "Pour une séquence d'images extraite dans son format d'origine :\ncrée un lien vers chaque fichier source au lieu de le copier.\nEssaie symlink, puis lien physique, puis copie en dernier recours.": "For an image sequence extracted in its original format:\ncreate a link to each source file instead of copying it.\nTry a symlink, then a hard link, and copy only as a final fallback.",
     "Symlink possible uniquement avec « Copie des fichiers originaux » (séquence extraite telle quelle, entrée = sortie). Les autres formats ré-encodent chaque image : il n'existe plus de fichier source unique à lier, donc aucun lien n'est possible.": "Symlinks are available only with “Copy original files” (the extracted sequence is unchanged, input equals output). Other formats re-encode every image, so there is no single source file to link.",
@@ -780,6 +795,17 @@ EXACT_ENGLISH = {
     "Profondeur :": "Bit depth:",
     "Passage en 8 bits :": "8-bit conversion:",
     "Plage :": "Range:",
+    "Épaisseur des boîtes :": "Box thickness:",
+    "Ouvrir dans l'explorateur de fichiers": "Show in the file explorer",
+    "Épaisseur du trait des boîtes .ver / YOLO, dans toutes les vues\net dans les exports « tel qu'affiché ». Un trait fin laisse voir\nles petits objets. Actif quand la vue a des boîtes chargées.": (
+        "Line thickness of .ver / YOLO boxes, in every view and in\n"
+        '"as displayed" exports. A thin line keeps small objects visible.\n'
+        "Enabled when the view has boxes loaded."
+    ),
+    "Diminuer le minimum": "Decrease the minimum",
+    "Augmenter le minimum": "Increase the minimum",
+    "Diminuer le maximum": "Decrease the maximum",
+    "Augmenter le maximum": "Increase the maximum",
     "Qualité JPEG :": "JPEG quality:",
     "Encodeur :": "Encoder:",
     "Qualité :": "Quality:",
@@ -798,8 +824,10 @@ EXACT_ENGLISH = {
         "Writes the view rendering: current contrast, LUT and filters,\n"
         "visible .ver boxes and layers. Available for 8-bit output."
     ),
-    "+/- 3 sigma : moyenne +/- 3 écarts-types de chaque frame (comme le mode Auto).\nMin / max : du plus petit au plus grand pixel de chaque frame.\nPleine plage : toute la plage du type (0-65535 en 16 bits), sans étirement.\nPersonnalisée : la même plage fixe pour toutes les frames.": (
+    "+/- 3 sigma : moyenne +/- 3 écarts-types de chaque frame (comme le mode Auto).\n+/- 3 sigma (séquence) : une seule fenêtre calculée sur toutes les frames exportées, contraste constant (relit la séquence une fois de plus).\nMin / max : du plus petit au plus grand pixel de chaque frame.\nPleine plage : toute la plage du type (0-65535 en 16 bits), sans étirement.\nPersonnalisée : la même plage fixe pour toutes les frames.": (
         "+/- 3 sigma: mean +/- 3 standard deviations of each frame (like Auto mode).\n"
+        "+/- 3 sigma (sequence): one window computed over all exported frames, "
+        "constant contrast (reads the sequence one extra time).\n"
         "Min / max: from the darkest to the brightest pixel of each frame.\n"
         "Full range: the whole range of the type (0-65535 for 16 bits), no stretching.\n"
         "Custom: the same fixed range for every frame."
@@ -815,6 +843,11 @@ EXACT_ENGLISH = {
     "Vidéo MP4": "MP4 video",
     "Copie des fichiers originaux (sans modification)": "Copy of the original files (unchanged)",
     "Moyenne +/- 3 sigma (par frame)": "Mean +/- 3 sigma (per frame)",
+    "Moyenne +/- 3 sigma (toute la séquence exportée)": "Mean +/- 3 sigma (whole exported sequence)",
+    "Baisser la qualité": "Lower the quality",
+    "Augmenter la qualité": "Raise the quality",
+    "Baisser la cadence": "Lower the frame rate",
+    "Augmenter la cadence": "Raise the frame rate",
     "Min / max (par frame)": "Min / max (per frame)",
     "Pleine plage du type (ex. 0-65535)": "Full range of the type (e.g. 0-65535)",
     "Plage personnalisée (min / max)": "Custom range (min / max)",

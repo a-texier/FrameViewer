@@ -11,6 +11,7 @@ from frameviewer.core.export_formats import (
     ImageFolderWriter,
     Mp4Writer,
     SpecializedWriter,
+    SequenceStats,
     convert_frame,
     depth_reason,
     find_ffmpeg,
@@ -197,12 +198,12 @@ def test_panel_for_16_bit_input_asks_how_to_reach_8_bits(qapp):
 def test_panel_shows_format_specific_options(qapp):
     panel, form = _panel(_ramp16())
     panel.set_format("jpg")
-    assert form.isRowVisible(panel._jpeg_quality)
+    assert form.isRowVisible(panel._jpeg_box)
     assert not panel._depth.isEnabled() and panel.spec().eight_bit
     assert form.isRowVisible(panel._mapping)
     panel.set_format("mp4")
-    assert form.isRowVisible(panel._encoder) and form.isRowVisible(panel._fps)
-    assert not form.isRowVisible(panel._jpeg_quality)
+    assert form.isRowVisible(panel._encoder) and form.isRowVisible(panel._fps_box)
+    assert not form.isRowVisible(panel._jpeg_box)
     assert not form.isRowVisible(panel._crf)  # MPEG-4 OpenCV : qualite fixe
 
 
@@ -293,3 +294,75 @@ def test_roi_dialog_writes_raw_crop_to_sequence_file(qapp, tmp_path):
         dialog.close()
     finally:
         window.close()
+
+
+def test_custom_range_uses_step_buttons_instead_of_arrows(qapp):
+    from PySide6 import QtWidgets
+
+    panel, _form = _panel(_ramp16(), window=(100.0, 9000.0))
+    lo = panel._lo
+    assert lo.buttonSymbols() == QtWidgets.QAbstractSpinBox.NoButtons
+    assert lo.decimals() == 0 and lo.singleStep() == 10.0
+    buttons = panel._range_box.findChildren(QtWidgets.QToolButton)
+    assert [b.text() for b in buttons] == ["-", "+", "-", "+"]
+    buttons[1].click()
+    assert lo.value() == 110.0
+    buttons[2].click()
+    assert panel._hi.value() == 8990.0
+
+
+def test_sequence_stats_match_a_single_global_window():
+    rng = np.random.default_rng(3)
+    frames = [rng.normal(30000 + 2000 * k, 500, (20, 30)).astype(np.uint16) for k in range(4)]
+    stats = SequenceStats()
+    for frame in frames:
+        stats.add(frame)
+    every = np.concatenate([f.ravel() for f in frames]).astype(np.float64)
+    lo, hi = stats.window()
+    assert lo == pytest.approx(max(every.min(), every.mean() - 3 * every.std()), rel=1e-9)
+    assert hi == pytest.approx(min(every.max(), every.mean() + 3 * every.std()), rel=1e-9)
+
+
+def test_sequence_sigma_keeps_brightness_differences_between_frames(qapp, tmp_path):
+    """Per-frame sigma stretches each frame alike; the sequence rule does not."""
+    from frameviewer.ui.export_dialogs import ClipExtractDialog
+    from frameviewer.ui.main_window import MainWindow
+
+    folder = tmp_path / "src"
+    folder.mkdir()
+    paths = []
+    for index, base in enumerate((10000, 30000)):
+        path = folder / f"s_{index}.png"
+        cv2.imwrite(str(path), (base + _ramp16() // 10).astype(np.uint16))
+        paths.append(str(path))
+    window = MainWindow()
+    try:
+        window.set_source(ImageSequenceSource(paths, directory=str(folder)))
+        dialog = ClipExtractDialog(window, 0, 1, has_in_out=False)
+        means = {}
+        for mapping in ("sigma", "sigma_all"):
+            out = tmp_path / mapping
+            out.mkdir()
+            spec = ExportSpec(fmt="png", depth="8", mapping=mapping)
+            run_sync(dialog._job_for(spec, str(out), 0, 1))
+            imgs = [cv2.imread(str(f), cv2.IMREAD_UNCHANGED) for f in sorted(out.glob("*.png"))]
+            means[mapping] = [float(img.mean()) for img in imgs]
+        assert abs(means["sigma"][0] - means["sigma"][1]) < 2
+        assert means["sigma_all"][1] - means["sigma_all"][0] > 100
+        dialog.close()
+    finally:
+        window.close()
+
+
+def test_jpeg_quality_and_frame_rate_use_step_buttons(qapp):
+    from PySide6 import QtWidgets
+
+    panel, _form = _panel(np.zeros((4, 4, 3), np.uint8))
+    for spin, box in ((panel._jpeg_quality, panel._jpeg_box), (panel._fps, panel._fps_box)):
+        assert spin.buttonSymbols() == QtWidgets.QAbstractSpinBox.NoButtons
+        minus, plus = box.findChildren(QtWidgets.QToolButton)
+        before = spin.value()
+        plus.click()
+        minus.click()
+        minus.click()
+        assert spin.value() == before - spin.singleStep()

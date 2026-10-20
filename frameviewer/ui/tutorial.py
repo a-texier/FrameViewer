@@ -425,6 +425,9 @@ class FrameViewerTutorial(QtCore.QObject):
         panel = getattr(self.window, "_plugins_panel", None)
         if panel is not None:
             panel.refresh()
+            # Masques ou replies dans leur groupe, le tutoriel ne les trouverait pas.
+            for plugin_id in demo_ids:
+                panel.reveal(plugin_id)
         if self.window.source is not None:
             self.window._repaint_views()
 
@@ -582,6 +585,7 @@ class FrameViewerTutorial(QtCore.QObject):
 
     def _show_plugin_card(self, plugin_id: str) -> None:
         self._show_right(1)
+        self.window._plugins_panel.reveal(plugin_id)
         card = self._plugin_card(plugin_id)
         if card is not None:
             self.window._plugins_panel._scroll.ensureWidgetVisible(card, 8, 8)

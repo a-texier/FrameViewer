@@ -316,6 +316,11 @@ class SpecializedSource:
     def get(self, idx):
         return self.seq.get(idx)
 
+    def frame_metadata(self, idx):
+        """Per-frame metadata from the format reader, [] when it has none."""
+        fn = getattr(self.seq, "frame_metadata", None)
+        return fn(idx) if callable(fn) else []
+
     def close(self):
         try:
             self.seq.close()
@@ -380,6 +385,11 @@ def frame_info(src, idx, frame=None, display_scale=1.0):
             pass
     elif fps > 0:
         parts.append(f"t={idx / fps:.3f} s")
+    # Formats with per-frame headers (FITS) : HDU and valued keywords. The bar
+    # elides the line ; its tooltip shows everything.
+    metadata = getattr(src, "frame_metadata", None)
+    if callable(metadata):
+        parts.extend(metadata(idx))
     return "  |  ".join(parts)
 
 

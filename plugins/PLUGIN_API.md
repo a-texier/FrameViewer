@@ -11,7 +11,7 @@ fichier `api.py` directement pour les docstrings completes.
 plugins/
   plugins_mon_plugin/
     plugin.py          # PLUGIN = MaClasse (sous-classe de FrameViewerPlugin)
-    manifest.json      # optionnel : name / kind / frame_input / inputs
+    manifest.json      # optionnel : name / kind / frame_input / inputs / group
 ```
 
 `manifest.json` :
@@ -21,9 +21,14 @@ plugins/
   "name": "Mon Plugin",
   "kind": "code",
   "frame_input": "Current Frame",
-  "inputs": [{"name": "csv_plots"}, {"name": "txt_labels"}]
+  "inputs": [{"name": "csv_plots"}, {"name": "txt_labels"}],
+  "group": "Mesures"
 }
 ```
+
+- `group` (optionnel) : les plugins qui partagent la meme valeur sont ranges
+  dans un bloc repliable du panneau Plugins, place au rang de son premier
+  membre. Sans `group`, le plugin reste seul dans la liste, comme avant.
 
 - `inputs[].name` = un **identifiant Python** (ex. `csv_plots`). On ne declare
   AUCUN type/format : on ne transmet que le chemin, le plugin reconnait le

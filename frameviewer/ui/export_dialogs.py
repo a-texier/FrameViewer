@@ -20,9 +20,12 @@ from PySide6 import QtWidgets
 
 from frameviewer.core.export_formats import (
     ExportSpec,
+    SequenceStats,
     convert_frame,
+    needs_sequence_pass,
     open_writer,
     stream_copy_possible,
+    with_sequence_window,
 )
 from frameviewer.core.feature_registry import operation_for_kind
 from frameviewer.core.sources import describe_source
@@ -143,14 +146,29 @@ class _BackgroundExportMixin:
     def _job_write(self, spec, dest, indices, prefix="frame"):
         """Ecrit les frames ``indices`` (dossier d'images, SPECIALIZED ou MP4)."""
         indices = list(indices)
-        self._prog.setMaximum(max(1, len(indices)))
+        label = (spec.label(), spec.label(english=True))
+        passes = 2 if needs_sequence_pass(spec) else 1
+        self._prog.setMaximum(max(1, passes * len(indices)))
+        if passes == 2:
+            # 1re passe : statistiques de toute la sequence exportee
+            stats = SequenceStats()
+            for i, idx in enumerate(indices):
+                raw = self._snap.raw(idx)
+                if raw is not None:
+                    cut = self._cut_frame(raw, idx)
+                    if cut is not None:
+                        stats.add(cut)
+                _write_progress(self._prog, i + 1)
+                yield
+            spec = with_sequence_window(spec, stats)
+        done = (passes - 1) * len(indices)
         writer = open_writer(spec, dest, prefix)
         try:
             for i, idx in enumerate(indices):
                 frame = self._export_frame(spec, idx)
                 if frame is not None:
                     writer.write(i, frame)
-                _write_progress(self._prog, i + 1)
+                _write_progress(self._prog, done + i + 1)
                 yield
         except GeneratorExit:
             writer.abort()  # export annule : ffmpeg est arrete net
@@ -166,8 +184,8 @@ class _BackgroundExportMixin:
             return
         set_ui_pair(
             self._status,
-            f"{spec.label()} : {writer.count} frame(s) écrite(s) -> {dest}",
-            f"{spec.label(english=True)}: {writer.count} frame(s) written -> {dest}",
+            f"{label[0]} : {writer.count} frame(s) écrite(s) -> {dest}",
+            f"{label[1]}: {writer.count} frame(s) written -> {dest}",
         )
 
 

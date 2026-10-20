@@ -28,16 +28,34 @@ def _ann_color(idx):
     return (int(b * 255), int(g * 255), int(r * 255))
 
 
-def draw_annotation_boxes(img, annots, orig_w, orig_h, rotation=0, scale=1.0):
+# Epaisseur du trait des boites, reglee depuis le panneau des calques et
+# commune a toutes les vues (un trait de 2 px masque les petits objets).
+BOX_THICKNESS_RANGE = (1, 8)
+_box_thickness = 2
+
+
+def box_thickness() -> int:
+    return _box_thickness
+
+
+def set_box_thickness(px: int) -> None:
+    global _box_thickness
+    low, high = BOX_THICKNESS_RANGE
+    _box_thickness = max(low, min(high, int(px)))
+
+
+def draw_annotation_boxes(img, annots, orig_w, orig_h, rotation=0, scale=1.0, thickness=None):
     """Draw annotations on a copy of ``img``.
 
     ``annots`` contains ``(cls, x1, y1, x2, y2, track_id, labels)`` rows and
-    can be reused by every view.
+    can be reused by every view. ``thickness`` defaults to the shared
+    setting (``set_box_thickness``).
     """
     if img is None or not annots:
         return img
     h_img, w_img = img.shape[:2]
     s = scale or 1.0
+    width = int(thickness or _box_thickness)
     img = img.copy()
     for det in annots:
         cls = det[0]
@@ -54,7 +72,7 @@ def draw_annotation_boxes(img, annots, orig_w, orig_h, rotation=0, scale=1.0):
         y1 = max(0, min(y1, h_img - 1))
         x2 = max(0, min(x2, w_img - 1))
         y2 = max(0, min(y2, h_img - 1))
-        cv2.rectangle(img, (x1, y1), (x2, y2), color, 2)
+        cv2.rectangle(img, (x1, y1), (x2, y2), color, width)
         for i, lbl in enumerate(labels):
             ty = min(h_img - 2, y2 + 14 + i * 14)
             cv2.putText(

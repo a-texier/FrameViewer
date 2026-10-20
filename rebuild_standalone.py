@@ -36,7 +36,8 @@ def check() -> None:
         except SyntaxError as exc:
             raise SystemExit(f"Python source compilation failed: {path}:{exc.lineno}")
     from frameviewer.core.feature_registry import available_features
-    if available_features():
+    # The open FITS reader is the only file-format capability allowed here.
+    if [f["id"] for f in available_features()] != ["fits"]:
         raise SystemExit("Unexpected optional file-format capability detected")
     from PySide6.QtWidgets import QApplication
     from frameviewer.ui.main_window import MainWindow

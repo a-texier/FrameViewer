@@ -4,6 +4,7 @@ type/bit-depth + pastille gris/couleur, et glisser vers un bloc du split."""
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Qt
+from frameviewer.ui import icons
 from frameviewer.ui.theming import ui_color
 
 
@@ -37,14 +38,26 @@ class _ColorModeBadge(QtWidgets.QWidget):
 
 
 class _HistRow(QtWidgets.QWidget):
-    """Une ligne de l'historique : libellé (icône type + bit-depth + nom) à
-    gauche, carré gris/couleur (_ColorModeBadge) plaque a droite."""
+    """Une ligne de l'historique : bouton explorateur, libellé (icône type +
+    bit-depth + nom), carré gris/couleur (_ColorModeBadge) plaque a droite."""
 
-    def __init__(self, text, is_color, parent=None):
+    def __init__(self, text, is_color, on_reveal=None, parent=None):
         super().__init__(parent)
         lay = QtWidgets.QHBoxLayout(self)
         lay.setContentsMargins(4, 1, 4, 1)
         lay.setSpacing(6)
+        self.reveal_btn = QtWidgets.QToolButton()
+        self.reveal_btn.setIcon(icons.icon("folder"))
+        self.reveal_btn.setIconSize(QtCore.QSize(14, 14))
+        self.reveal_btn.setAutoRaise(True)
+        self.reveal_btn.setFixedSize(18, 18)
+        self.reveal_btn.setFocusPolicy(Qt.NoFocus)
+        self.reveal_btn.setCursor(Qt.PointingHandCursor)
+        self.reveal_btn.setToolTip("Ouvrir dans l'explorateur de fichiers")
+        self.reveal_btn.setVisible(on_reveal is not None)
+        if on_reveal is not None:
+            self.reveal_btn.clicked.connect(on_reveal)
+        lay.addWidget(self.reveal_btn)
         self.label = QtWidgets.QLabel(text)
         lay.addWidget(self.label, 1)
         lay.addWidget(_ColorModeBadge(is_color))
