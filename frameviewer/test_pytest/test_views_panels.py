@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-19
+#### Obj  : tests de la vue image, des panneaux, de la ROI et du multivue
 """Vue image, panneau d'outils, ROI, raccourcis et vues multiples."""
 
 from __future__ import annotations

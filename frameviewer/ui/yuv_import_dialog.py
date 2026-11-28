@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : dialogue d'import YUV / gris brut
 """Dialogue d'import YUV/gris brut : le format brut n'a pas d'en-tete, donc on
 demande largeur, hauteur et format. Validation en direct contre la taille du
 premier fichier (octets par frame vs taille reelle) pour aider a trouver la

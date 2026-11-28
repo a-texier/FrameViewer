@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : grille multi-vues
 """Grille multi-vues : mini-barre de lecture, cadre de vue commun
 (BaseViewFrame/PrimaryFrame/SatelliteView), fusion (blend), SplitCanvas,
 et le slider de navigation avec zone IN/OUT."""
@@ -27,6 +30,7 @@ except ImportError:
 
 from frameviewer.ui import icons
 from frameviewer.ui.reveal import reveal_path
+from frameviewer.ui.source_watch import source_watcher
 from frameviewer.ui.video_widget import VideoWidget, probe_text
 
 
@@ -290,6 +294,17 @@ class BaseViewFrame(QtWidgets.QFrame):
         _brow.setContentsMargins(0, 0, 0, 0)
         _brow.setSpacing(0)
         _brow.addWidget(self.banner, 1)
+        # Alerte rouge tant que la source de CETTE vue est injoignable.
+        self.offline_label = QtWidgets.QLabel("Connexion coupee, attente du reseau...")
+        self.offline_label.setStyleSheet(
+            "background:#b3261e; color:#fff; font-size:10px; font-weight:bold; padding:1px 6px;"
+        )
+        self.offline_label.setToolTip(
+            "La source ne repond plus (partage reseau coupe).\n"
+            "Nouvelle tentative chaque seconde, reprise automatique."
+        )
+        self.offline_label.setVisible(False)
+        _brow.addWidget(self.offline_label)
         _brow.addWidget(self.convert_btn)
 
         self.mini = MiniBar()
@@ -303,6 +318,11 @@ class BaseViewFrame(QtWidgets.QFrame):
 
     def apply_info_bar_enabled(self):
         self.info_bar.setVisible(BaseViewFrame.info_bar_enabled and bool(self.info_bar.full_text()))
+
+    def set_source_offline(self, on):
+        """Affiche ou retire l'alerte rouge de coupure reseau du bandeau."""
+        if self.offline_label.isVisibleTo(self) != bool(on):
+            self.offline_label.setVisible(bool(on))
 
     # -- bandeau / position --
     def set_name(self, name):
@@ -595,11 +615,28 @@ class SatelliteView(BaseViewFrame):
         self._render()
         self.frameChanged.emit(self.pos_idx, self._cur)
 
+    def _check_source_access(self, raw):
+        """Source injoignable : la derniere image reste, alerte rouge, et le
+        watcher reessaie en fond ; la frame courante est relue au retour."""
+        offline = raw is None and bool(getattr(self._source, "unavailable", False))
+        self.set_source_offline(offline)
+        if offline:
+            watcher = source_watcher()
+            if not getattr(self, "_watch_connected", False):
+                watcher.restored.connect(self._on_source_restored)
+                self._watch_connected = True
+            watcher.watch(self._source)
+
+    def _on_source_restored(self, source):
+        if source is self._source:
+            self._render()
+
     def _render(self):
         if not self._source:
             self.video.set_frame(None)
             return
         raw = self._source.get(self._cur)
+        self._check_source_access(raw)
         if raw is None:
             return
         if BaseViewFrame.info_bar_enabled:

@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-13
+#### Obj  : tests de l'ouverture de l'explorateur de fichiers
 """Ouverture de l'explorateur de fichiers depuis l'historique et la ligne d'infos."""
 
 from __future__ import annotations

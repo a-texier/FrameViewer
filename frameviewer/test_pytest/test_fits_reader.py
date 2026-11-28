@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-19
+#### Obj  : tests du lecteur FITS
 from __future__ import annotations
 
 import numpy as np

@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : histogramme et fenetre de contraste, facon FIJI
 """Histogramme facon FIJI/ImageJ : trace + poignees lo/hi, modes Auto /
 Min-Max / Pleine plage / Custom."""
 

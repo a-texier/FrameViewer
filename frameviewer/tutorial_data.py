@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : localise et copie les donnees du tutoriel dans un dossier inscriptible
 """Locate and stage the read-only tutorial assets in a writable workspace."""
 
 from __future__ import annotations

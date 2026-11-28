@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : tests de non-regression des bugs de l'audit
 """Regression tests for bugs found during the code audit.
 
 Each test pins one behaviour that used to be wrong; the bug is described in

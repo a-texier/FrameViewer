@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : contrat stable des plugins et facade PluginAPI
 """Stable plugin contract and the restricted ``PluginAPI`` facade.
 
 Plugin packages expose a ``FrameViewerPlugin`` subclass as ``PLUGIN``. Hooks
@@ -44,6 +47,66 @@ def _env_version_hint(paths):
     return None
 
 
+def normalize_elements(items):
+    """overlay_elements -> [(key, label, parent, color)], invalid items dropped.
+
+    An item is ``(key, label)``, ``(key, label, parent)`` or
+    ``(key, label, parent, color)``: ``parent`` is the key of the box that
+    contains it (None at the top level), ``color`` a BGR triple shown as a
+    swatch next to the box, or a pair ``(checked_bgr, unchecked_bgr)`` whose
+    swatch switches color when the box is ticked or unticked. A parent must be
+    declared before its children; an unknown parent is treated as top level.
+    """
+    out = []
+    seen = set()
+    for item in items or []:
+        try:
+            key, label = item[0], item[1]
+        except (TypeError, IndexError):
+            continue
+        if not isinstance(key, str) or not key or key in seen:
+            continue
+        parent = item[2] if len(item) > 2 else None
+        if parent not in seen:
+            parent = None
+        color = _normalize_color(item[3] if len(item) > 3 else None)
+        seen.add(key)
+        out.append((key, str(label), parent, color))
+    return out
+
+
+def _bgr(value):
+    """BGR triple of ints, or None when ``value`` is not one."""
+    try:
+        bgr = tuple(int(c) for c in value)
+    except (TypeError, ValueError):
+        return None
+    return bgr[:3] if len(bgr) >= 3 else None
+
+
+def _normalize_color(color):
+    """None, a BGR triple, or a pair (checked, unchecked) of BGR triples."""
+    if color is None:
+        return None
+    try:
+        pair = len(color) == 2 and all(len(c) >= 3 for c in color)
+    except TypeError:
+        pair = False
+    if pair:
+        on, off = _bgr(color[0]), _bgr(color[1])
+        return (on, off) if on is not None and off is not None else None
+    return _bgr(color)
+
+
+def element_swatch(color, checked):
+    """BGR swatch of an element for its box state (one color: always it)."""
+    if color is None:
+        return None
+    if isinstance(color[0], tuple):
+        return color[0] if checked else color[1]
+    return color
+
+
 class FrameViewerPlugin:
     """Base class for plugins; subclasses should define a stable ``name``."""
 
@@ -52,6 +115,26 @@ class FrameViewerPlugin:
     # Corner used by render_patch: tl, tr, bl, or br.
     corner = "tr"
     margin = 8
+    # What render_overlay returns: "overlay" (BGRA layer, default) or "frame"
+    # (the final BGR image, shown as is). Declared rather than guessed: a
+    # 4-channel array could be either.
+    RENDER_MODE = "overlay"
+    # render_overlay is pure (same inputs -> same image, no side effects):
+    # results may be kept in an LRU cache.
+    RENDER_CACHE = False
+    # Also safe to call from a worker thread (no Qt, no api.status): frames
+    # around the current one are rendered in the background. Implies the cache.
+    RENDER_PREFETCH = False
+    # Show this plugin's render in the ROI view (a setting can force it).
+    OVERLAY_IN_ROI = False
+    # Pre-render window of RENDER_PREFETCH, in frames before / after the
+    # current one. None: the values of Settings > Plugin rendering. Used when
+    # the setting "Window and memory" is "As the plugin declares".
+    RENDER_PREFETCH_BEFORE = None
+    RENDER_PREFETCH_AFTER = None
+    # Own memory limit of this plugin's cached renders, in MB, inside the
+    # shared limit. None: only the shared limit applies.
+    RENDER_CACHE_MB = None
 
     def on_load(self, api):
         """Run once when the plugin is loaded or reloaded."""
@@ -123,16 +206,38 @@ class FrameViewerPlugin:
 
     # Full-frame code-overlay model and image-pointer events.
     def overlay_elements(self, api):
-        """Return toggleable overlay elements as ``(key, label)`` pairs."""
+        """Return toggleable overlay elements.
+
+        Each item is ``(key, label)``, optionally followed by the key of a
+        parent box and a BGR color swatch: ``(key, label, parent, color)``.
+        ``color`` may also be ``(checked_bgr, unchecked_bgr)``: the swatch
+        then follows the box, e.g. ``((0, 200, 0), (0, 0, 220))`` green/red.
+        A child is enabled only when its parent is (see ``normalize_elements``).
+        Call ``api.refresh_elements()`` when the list depends on loaded data.
+        """
         return []
 
     def render_overlay(self, api, frame_idx, size):
-        """Return an optional full-frame BGRA overlay in image coordinates."""
+        """Return the plugin render for ``frame_idx``, or None.
+
+        ``size`` is ``(w, h)`` of the displayed image. With ``RENDER_MODE =
+        "overlay"`` return a BGRA ``(h, w, 4)`` uint8 layer composed over the
+        frame. With ``RENDER_MODE = "frame"`` return the final image, a BGR
+        ``(h, w, 3)`` uint8 array (or a QImage), typically built from
+        ``api.displayed_frame(frame_idx)``; it replaces the processed frame.
+        """
         return None
 
     def render_panel(self, api, frame_idx, size):
         """Return an optional image for the plugin-card preview area."""
         return None
+
+    def on_frame_changed(self, api, frame_idx):
+        """Called on the UI thread after the main view shows ``frame_idx``.
+
+        For widgets that follow the frame (a counter in a dock, the active
+        mission). Drawing belongs in ``render_overlay``, not here.
+        """
 
     def on_view_hover(self, api, frame_idx, x, y):
         """Handle pointer hover in image coordinates."""
@@ -148,7 +253,9 @@ class FrameViewerPlugin:
 class PluginAPI:
     """Restricted application facade supplied to every plugin hook."""
 
-    def __init__(self, mw, plugin_dir, plugin_id=None, contract=None, view_key=None):
+    def __init__(
+        self, mw, plugin_dir, plugin_id=None, contract=None, view_key=None, frame_hint=None
+    ):
         self._mw = mw
         self._plugin_dir = plugin_dir
         self._plugin_id = plugin_id
@@ -156,6 +263,12 @@ class PluginAPI:
         self._contract = contract or {}
         # Source key for the view currently being rendered.
         self._view_key = view_key
+        # (idx, processed frame) already computed by the display: a frame-mode
+        # render of that index does not process it a second time.
+        self._frame_hint = frame_hint
+        # Set when the render read the processed frame, so a cached result is
+        # tied to the display settings it was made with.
+        self.used_display = False
 
     # Sequence and frame access.
     def frame_count(self):
@@ -163,6 +276,12 @@ class PluginAPI:
 
     def current_frame_index(self):
         return self._mw.cur
+
+    def go_to_frame(self, idx):
+        """Show frame ``idx`` in the main view (clamped to the sequence)."""
+        show = getattr(self._mw, "show_index", None)
+        if show is not None and getattr(self._mw, "source", None) is not None:
+            show(int(idx))
 
     def raw_frame(self, idx=None):
         """Return a native frame before display processing."""
@@ -176,6 +295,11 @@ class PluginAPI:
 
     def displayed_frame(self, idx=None):
         """Return a defensive copy of the processed BGR frame without overlays."""
+        self.used_display = True
+        hint = self._frame_hint
+        i = self._mw.cur if idx is None else int(idx)
+        if hint is not None and hint[0] == i and hint[1] is not None:
+            return hint[1].copy()
         raw = self.raw_frame(idx)
         if raw is None:
             return None
@@ -227,9 +351,18 @@ class PluginAPI:
         return self._plugin_dir
 
     def read_csv_dict(self, path, **kwargs):
-        """Read CSV rows as dictionaries with the standard library."""
-        with open(path, "r", encoding="utf-8-sig", newline="") as f:
-            return list(csv.DictReader(f, **kwargs))
+        """Read CSV rows as dictionaries with the standard library.
+
+        A short network drop on the share holding the CSV is retried; a CSV
+        that stays unreachable raises ``SourceUnavailableError`` (an OSError).
+        """
+        from frameviewer.core.io_utils import RetryPolicy, folder_reachable
+
+        def read():
+            with open(path, "r", encoding="utf-8-sig", newline="") as f:
+                return list(csv.DictReader(f, **kwargs))
+
+        return RetryPolicy().call(read, permanent=lambda _exc: folder_reachable(path))
 
     # Backward-compatible access to the current input contract.
     def inputs(self):
@@ -245,17 +378,47 @@ class PluginAPI:
         return [p for p in self._contract.values() if p]
 
     def element_enabled(self, key, default=True):
-        """Return the per-view enabled state of a declared overlay element."""
+        """Return the per-view state of an overlay element, False if a parent is off."""
+        states = self._element_states()
+        parents = self._element_parents()
+        seen = set()
+        while key is not None and key not in seen:
+            if not bool(states.get(key, default)):
+                return False
+            seen.add(key)
+            key = parents.get(key)
+        return True
+
+    def _element_states(self):
         pid = self._plugin_id
         # Prefer per-view state and fall back to the legacy flat model.
         fn = getattr(self._mw, "_plugin_elements", None)
         if fn is not None and pid is not None:
             try:
-                return bool(fn(pid, self._view_key).get(key, default))
+                return fn(pid, self._view_key)
             except Exception:
                 pass
-        state = getattr(self._mw, "_plugin_state", {}).get(pid, {})
-        return bool(state.get("elements", {}).get(key, default))
+        return getattr(self._mw, "_plugin_state", {}).get(pid, {}).get("elements", {})
+
+    def _loaded_plugin(self):
+        loader = getattr(self._mw, "_plugin_loader", None)
+        find = getattr(loader, "find", None)
+        return find(self._plugin_id) if find is not None else None
+
+    def _element_parents(self):
+        lp = self._loaded_plugin()
+        return getattr(lp, "element_parents", None) or {}
+
+    def refresh_elements(self):
+        """Re-read overlay_elements (a list built from loaded data) and refresh the panel."""
+        loader = getattr(self._mw, "_plugin_loader", None)
+        lp = self._loaded_plugin()
+        if loader is None or lp is None:
+            return
+        loader.sync_elements(lp, self)
+        panel = getattr(self._mw, "_plugins_panel", None)
+        if panel is not None:
+            panel.update_summary()
 
     def map_csv_columns(self, csv_path, roles, optional_roles=None, remember_key=None, title=None):
         """Ask the user to map semantic roles to actual CSV columns.
@@ -326,22 +489,79 @@ class PluginAPI:
         from frameviewer.ui import icons as _icons
 
         _icons.restyle_dock_titlebar_buttons(dock)
-        last = getattr(self._mw, "_plugin_last_dock", None)
-        if last is not None:
+        # Tabifying moves the new dock into its partner's area, so the partner
+        # must already sit in the requested area, otherwise "left" after a
+        # "top" bar would end up at the top.
+        partner = self._plugin_dock_in_area(qt_area)
+        if partner is not None:
             try:
-                self._mw.tabifyDockWidget(last, dock)
+                self._mw.tabifyDockWidget(partner, dock)
             except RuntimeError:
-                last = None
-        if last is None:
+                partner = None
+        if partner is None:
             self._mw.addDockWidget(qt_area, dock)
         dock.show()
         dock.raise_()
         self._mw._plugin_last_dock = dock
+        # build_panel may open several docks: the window collects them all so
+        # the card button, reloads and deactivation handle every one.
+        building = getattr(self._mw, "_plugin_docks_building", None)
+        if building is not None:
+            building.append(dock)
         return dock
+
+    def _plugin_dock_in_area(self, qt_area):
+        """Shown plugin dock of ``qt_area`` to tab with, the last opened first."""
+        from PySide6 import QtWidgets
+
+        last = getattr(self._mw, "_plugin_last_dock", None)
+        docks = [
+            d
+            for d in self._mw.findChildren(QtWidgets.QDockWidget)
+            if d.property("frameviewer_plugin_owned")
+        ]
+        if last in docks:
+            docks.remove(last)
+            docks.append(last)
+        for dock in reversed(docks):
+            try:
+                if not dock.isHidden() and self._mw.dockWidgetArea(dock) == qt_area:
+                    return dock
+            except RuntimeError:
+                continue
+        return None
 
     def add_menu_action(self, label, callback):
         """Add a loader-protected callback to the plugin action section."""
         self._mw._plugin_menu_actions.append((label, callback))
+
+    def setting(self, key, default=None):
+        """Value saved by ``set_setting`` in an earlier session, or ``default``."""
+        store = self._settings_store()
+        if store is None:
+            return default
+        raw = store.value(self._setting_key(key))
+        if raw is None:
+            return default
+        try:
+            return json.loads(raw)
+        except (TypeError, ValueError):
+            return default
+
+    def set_setting(self, key, value):
+        """Save a JSON-serializable value for this plugin, per user and PC."""
+        store = self._settings_store()
+        if store is None:
+            return
+        store.setValue(self._setting_key(key), json.dumps(value))
+        store.sync()
+
+    def _setting_key(self, key):
+        return f"plugin_user/{self._plugin_id}/{key}"
+
+    def _settings_store(self):
+        fn = getattr(self._mw, "_plugin_settings", None)
+        return fn() if fn is not None else None
 
     def status(self, msg, timeout=3000):
         self._mw.statusBar().showMessage(str(msg), timeout)
@@ -363,9 +583,20 @@ class PluginAPI:
         )
 
     def request_repaint(self):
-        """Request a repaint of the active view."""
+        """Request a repaint of the active view.
+
+        The plugin state changed, so its cached renders are dropped first.
+        """
+        self.invalidate_render_cache()
         if self._mw._raw is not None:
             self._mw._display()
+
+    def invalidate_render_cache(self):
+        """Drop this plugin's cached renders (RENDER_CACHE) without repainting."""
+        loader = getattr(self._mw, "_plugin_loader", None)
+        fn = getattr(loader, "invalidate_render", None)
+        if fn is not None:
+            fn(self._plugin_id)
 
     # External environment helpers keep optional heavy libraries out of the app.
     def add_site_packages(self, path):

@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : composition des vignettes et calques plugin sur une frame BGR
 """Composite plugin patches and full-frame overlays onto BGR frames.
 
 The live display and export paths share this implementation so their output
@@ -30,12 +33,52 @@ def alpha_over(bgr, bgra):
     out = bgr.copy()
     if out.ndim == 2:
         out = cv2.cvtColor(out, cv2.COLOR_GRAY2BGR)
-    roi = out[:h, :w].astype(np.float32)
-    ov = bgra[:h, :w]
-    a = (ov[:, :, 3:4].astype(np.float32)) / 255.0
-    blended = ov[:, :, :3].astype(np.float32) * a + roi * (1.0 - a)
-    out[:h, :w] = np.clip(blended, 0, 255).astype(np.uint8)
+    region = out[:h, :w]
+    ov = np.ascontiguousarray(bgra[:h, :w])
+    alpha = np.ascontiguousarray(ov[:, :, 3])
+    # Both paths use the same float32 arithmetic as a plain full-frame blend,
+    # so the result is bit-identical; they only skip work.
+    nz = cv2.countNonZero(alpha)
+    if nz == 0:
+        return out
+    if nz * 4 > alpha.size:
+        a = alpha.astype(np.float32)
+        a /= 255.0
+        a3 = cv2.merge([a, a, a])
+        blended = cv2.add(
+            cv2.multiply(ov[:, :, :3].astype(np.float32), a3),
+            cv2.multiply(region.astype(np.float32), 1.0 - a3),
+        )
+        np.clip(blended, 0, 255, out=blended)
+        region[:] = blended.astype(np.uint8)
+        return out
+    # Sparse overlay (strokes on a transparent canvas): touch only the
+    # non-transparent pixels.
+    flat = region.reshape(-1, 3) if region.flags.c_contiguous else None
+    if flat is None:
+        region[:] = alpha_over(np.ascontiguousarray(region), ov)
+        return out
+    idx = np.flatnonzero(alpha)
+    a8 = alpha.reshape(-1)[idx]
+    src = ov.reshape(-1, 4)[idx, :3]
+    full = a8 == 255
+    flat[idx[full]] = src[full]
+    part = ~full
+    if part.any():
+        ip = idx[part]
+        a = a8[part].astype(np.float32)[:, None] / 255.0
+        s = src[part].astype(np.float32)
+        d = flat[ip].astype(np.float32)
+        flat[ip] = np.clip(s * a + d * (1.0 - a), 0, 255).astype(np.uint8)
     return out
+
+
+def crop_layer(layer, x, y, w, h):
+    """Return ``layer[y:y+h, x:x+w]`` or None when empty or out of bounds."""
+    if layer is None or x < 0 or y < 0 or w <= 0 or h <= 0:
+        return None
+    part = layer[y : y + h, x : x + w]
+    return part if part.size else None
 
 
 def composite_patches(bgr, patches, default_margin=8):

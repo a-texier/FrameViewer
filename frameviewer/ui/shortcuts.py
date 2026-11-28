@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : raccourcis clavier personnalisables
 """Raccourcis clavier personnalisables.
 
 Chaque action a une ou plusieurs touches (texte QKeySequence portable). Les

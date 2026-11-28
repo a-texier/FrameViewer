@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : onglet Plugins : cartes, entrees, cases, modele de plugin overlay
 """Onglet Plugins (modele v2) : segments Plugin Code / Plugin Graphe (memes
 onglets que les boutons standards), cartes de plugin depliables, entrees
 nommees (variables Python) avec drag-and-drop, jeux d'entrees (contrats) qui
@@ -42,7 +45,9 @@ module standard `csv`, mais pandas/openpyxl/... conviennent aussi).
 === HOOKS de FrameViewerPlugin (surcharge uniquement ce dont tu as besoin) ===
   on_load(self, api) / on_unload(self, api)          : cycle de vie
   overlay_elements(self, api) -> [(cle, libelle)]    : cases On/Off
+                     (cle, libelle, parent, (b, g, r)) : sous-case + pastille
   render_overlay(self, api, frame_idx, size) -> BGRA (H,W,4) | None
+      (RENDER_MODE = "frame" : renvoie l'image finale BGR (H,W,3) a afficher)
   render_panel(self, api, frame_idx, size)   -> ndarray | None  (image dans la carte)
   on_view_hover(self, api, frame_idx, x, y)          : souris, coords IMAGE
   on_view_click(self, api, frame_idx, x, y)          : clic, coords IMAGE
@@ -54,7 +59,8 @@ module standard `csv`, mais pandas/openpyxl/... conviennent aussi).
   accepts_drop(self, api, path) -> bool  /  on_drop(self, api, path)
 
 === api (PluginAPI) : outils fournis a chaque hook ===========================
-  Frontend : api.element_enabled(cle, default=True), api.request_repaint(),
+  Frontend : api.element_enabled(cle, default=True), api.refresh_elements(),
+             api.request_repaint(),
              api.status(msg), api.log(msg)
   Frame    : api.frame_count(), api.current_frame_index(), api.image_size(),
              api.raw_frame(idx=None), api.displayed_frame(idx=None), api.source_name()
@@ -69,6 +75,11 @@ module standard `csv`, mais pandas/openpyxl/... conviennent aussi).
 Interactif : render_overlay DESSINE depuis un etat ; on_view_hover/click METTENT
 A JOUR l'etat puis api.request_repaint() force le redessin (sans lui, rien ne
 bouge tant que la frame ne change pas). Reference complete : plugins/PLUGIN_API.md.
+
+Options de rendu (attributs de classe, valeurs par defaut en tete de la
+classe ci-dessous) : RENDER_MODE, RENDER_CACHE / RENDER_PREFETCH (rendu pur ->
+cache et pre-rendu en fond), RENDER_PREFETCH_BEFORE / _AFTER (fenetre propre),
+RENDER_CACHE_MB (memoire du plugin), OVERLAY_IN_ROI (dessins dans la vue ROI).
 """
 import os
 import csv
@@ -101,6 +112,35 @@ from frameviewer.plugins.api import FrameViewerPlugin
 class {cls}(FrameViewerPlugin):
     name = "{slug}"
     description = "{name}"
+
+    # --- options de rendu (toutes facultatives) ---------------------------
+    # Les valeurs ci-dessous sont celles par defaut : les garder ne change
+    # rien. Detail : plugin_cache_prefetch.md et plugins/PLUGIN_API.md.
+    #
+    # Ce que renvoie render_overlay : "overlay" = calque BGRA (H, W, 4)
+    # compose sur l'image ; "frame" = image finale BGR (H, W, 3) affichee
+    # telle quelle (le plugin peut modifier toute l'image).
+    RENDER_MODE = "overlay"
+    # True : FrameViewer garde chaque rendu et le resert quand la meme frame
+    # revient. Rendu "pur" exige : memes entrees -> meme image, sans effet de
+    # bord (pas de compteur, pas d'ecriture de fichier).
+    RENDER_CACHE = False
+    # True : cache + rendu en tache de fond des frames avant / apres la
+    # courante (inclut RENDER_CACHE). Rendu pur ET sans Qt : ni widget, ni
+    # api.status ; le slot d'un widget recopie sa valeur dans un attribut puis
+    # appelle api.request_repaint().
+    RENDER_PREFETCH = False
+    # Fenetre propre du pre-rendu, en frames avant / apres la courante.
+    # None : reglages de Parametres > Rendu des plugins (0 a 50). Le plugin
+    # peut depasser 50. Utilise si "Fenetre et memoire" = "Selon le plugin".
+    RENDER_PREFETCH_BEFORE = None
+    RENDER_PREFETCH_AFTER = None
+    # Memoire maximale des rendus en cache de ce plugin, en Mo (les plus
+    # anciens partent au-dela). None : seule la limite commune de 768 Mo.
+    RENDER_CACHE_MB = None
+    # True : les dessins du plugin apparaissent aussi dans la vue ROI
+    # (Parametres > "Dessins plugin dans la ROI" peut forcer Toujours / Jamais).
+    OVERLAY_IN_ROI = False
 
     def on_load(self, api):
         # Entrees : renseignees par le viewer avant chaque rendu avec le chemin
@@ -559,24 +599,19 @@ class PluginCard(QtWidgets.QFrame):
         self._arrow.setAutoRaise(True)
         self._arrow.clicked.connect(self._toggle)
         head.addWidget(self._arrow)
-        name = _ElidedPluginName(self.lp.name)
-        f = name.font()
+        self._name = _ElidedPluginName(self.lp.name)
+        f = self._name.font()
         f.setBold(True)
-        name.setFont(f)
-        head.addWidget(name, 1)
-        status = (
-            "Actif" if self.lp.enabled else ("Erreur" if self.lp.instance is None else "Inactif")
-        )
-        col = "#3a3" if self.lp.enabled else ("#c55" if self.lp.instance is None else "#777")
-        self._badge = QtWidgets.QLabel(status)
-        self._badge.setStyleSheet(
-            f"background:{col}; color:white; border-radius:3px; padding:1px 8px; font-size:10px;"
-        )
+        self._name.setFont(f)
+        head.addWidget(self._name, 1)
+        self._badge = QtWidgets.QLabel()
         head.addWidget(self._badge)
         self._chk = QtWidgets.QCheckBox("Actif")
         self._chk.setObjectName(f"plugin_active_{self.pid}")
         self._chk.setChecked(self.lp.enabled)
-        self._chk.setEnabled(self.lp.instance is not None)
+        # Toujours cliquable : activer recharge le plugin depuis le disque,
+        # donc un plugin en erreur se reessaie apres correction de son code.
+        self._chk.setToolTip("Activer recharge le plugin depuis le disque (code + on_load).")
         self._chk.toggled.connect(self._on_enable)
         head.addWidget(self._chk)
         b_hide = QtWidgets.QToolButton()
@@ -612,13 +647,10 @@ class PluginCard(QtWidgets.QFrame):
         bl = QtWidgets.QVBoxLayout(self._body)
         bl.setContentsMargins(18, 2, 4, 4)
         bl.setSpacing(6)
-        if self.lp.instance is None and self.lp.error:
-            err = QtWidgets.QLabel(
-                "Erreur de chargement :\n" + self.lp.error.strip().splitlines()[-1]
-            )
-            err.setStyleSheet("color:#e08030; font-family:monospace; font-size:11px;")
-            err.setWordWrap(True)
-            bl.addWidget(err)
+        self._err = QtWidgets.QLabel()
+        self._err.setStyleSheet("color:#e08030; font-family:monospace; font-size:11px;")
+        self._err.setWordWrap(True)
+        bl.addWidget(self._err)
         self._groups_box = QtWidgets.QWidget()
         bl.addWidget(self._groups_box)
         self._actions_box = QtWidgets.QWidget()
@@ -628,6 +660,39 @@ class PluginCard(QtWidgets.QFrame):
         bl.addWidget(self._preview)
         outer.addWidget(self._body)
         self._refresh_border(False)
+        self._show_state()
+
+    def _show_state(self):
+        """Nom, badge, case Actif et erreur de chargement selon l'etat reel."""
+        lp = self.lp
+        self._name.set_full_text(lp.name)
+        if lp.enabled:
+            status, col = "Actif", "#3a3"
+        elif lp.instance is None:
+            status, col = "Erreur", "#c55"
+        else:
+            status, col = "Inactif", "#777"
+        set_ui_text(self._badge, status)
+        self._badge.setStyleSheet(
+            f"background:{col}; color:white; border-radius:3px; padding:1px 8px; font-size:10px;"
+        )
+        self._chk.blockSignals(True)
+        self._chk.setChecked(lp.enabled)
+        self._chk.blockSignals(False)
+        error = lp.error if lp.instance is None and lp.error else ""
+        self._err.setText(
+            "Erreur de chargement :\n" + error.strip().splitlines()[-1] if error else ""
+        )
+        self._err.setVisible(bool(error))
+
+    def sync_state(self):
+        """Carte remise a jour sur place apres une activation ou un reload :
+        elle n'est pas recreee, son depliement et les references qu'on garde
+        dessus (tutoriel) restent valides."""
+        self._show_state()
+        if self._body.isVisible():
+            self._rebuild_body()
+        self.update_dock_button_text()
 
     def _refresh_border(self, selected):
         # Selecteur #PluginCard : la bordure doit entourer UNIQUEMENT cette
@@ -654,6 +719,10 @@ class PluginCard(QtWidgets.QFrame):
         if self._body.isVisible():
             self._rebuild_body()
 
+    def expand(self):
+        if not self._body.isVisible():
+            self._toggle()
+
     def _toggle(self):
         show = not self._body.isVisible()
         self._body.setVisible(show)
@@ -662,15 +731,9 @@ class PluginCard(QtWidgets.QFrame):
             self._rebuild_body()
 
     def _on_enable(self, on):
-        self._mw._plugin_loader.set_enabled(self.pid, on)
-        self._mw._save_enabled_plugin_ids()
-        set_ui_text(self._badge, "Actif" if on else "Inactif")
-        self._badge.setStyleSheet(
-            f"background:{'#3a3' if on else '#777'}; color:white; "
-            "border-radius:3px; padding:1px 8px; font-size:10px;"
-        )
-        self._mw._repaint_views()
-        self._panel.update_summary()
+        # Activation = rechargement complet ; la liste est reconstruite ensuite
+        # avec l'etat reel (une activation qui echoue redevient inactive).
+        self._mw._set_plugin_active(self.pid, on)
 
     # ---- corps : entrees declarees + jeux d'entrees ----
     def _rebuild_body(self):
@@ -716,7 +779,7 @@ class PluginCard(QtWidgets.QFrame):
             b.setObjectName(f"plugin_open_dock_{self.pid}")
             b.clicked.connect(self._toggle_dock_panel)
             self._dock_btn = b
-            self._update_dock_button_text()
+            self.update_dock_button_text()
             lay.addWidget(b)
 
     def _run_action(self, fn):
@@ -727,48 +790,21 @@ class PluginCard(QtWidgets.QFrame):
             self._mw._plugin_loader.log(f"action plugin : {e}", level="error", pid=self.pid)
 
     def _toggle_dock_panel(self):
-        # un seul dock par plugin : s'il existe deja, on bascule montre/cache
-        # au lieu d'en empiler un nouveau a chaque clic sur le bouton.
-        docks = getattr(self._mw, "_plugin_docks", None)
-        if docks is None:
-            docks = self._mw._plugin_docks = {}
-        existing = docks.get(self.pid)
-        if existing is not None:
-            try:
-                if existing.isVisible():
-                    existing.hide()
-                else:
-                    existing.show()
-                    existing.raise_()
-                self._update_dock_button_text()
-                return
-            except RuntimeError:
-                docks.pop(self.pid, None)  # dock detruit -> on recree
-        try:
-            before = getattr(self._mw, "_plugin_last_dock", None)
-            self._mw._plugin_loader.build_panel(self.lp)
-            dock = getattr(self._mw, "_plugin_last_dock", None)
-            if dock is not None and dock is not before:
-                docks[self.pid] = dock
-                # le bouton doit refleter aussi une fermeture via la croix du
-                # dock lui-meme, pas seulement un clic sur ce bouton.
-                dock.visibilityChanged.connect(lambda _visible: self._update_dock_button_text())
-        except Exception as e:
-            self._mw._plugin_loader.log(f"build_panel : {e}", level="error", pid=self.pid)
-        self._update_dock_button_text()
+        # un seul dock par plugin, gere par la fenetre : s'il existe, on le
+        # montre ou le cache ; sinon build_panel est appele (voir
+        # MainWindow._open_plugin_dock, qui dit dans la console pourquoi rien
+        # ne s'ouvre le cas echeant).
+        self._mw._toggle_plugin_dock(self.pid)
+        self.update_dock_button_text()
 
-    def _update_dock_button_text(self):
+    def is_expanded(self):
+        return self._body.isVisible()
+
+    def update_dock_button_text(self):
         btn = getattr(self, "_dock_btn", None)
         if btn is None:
             return
-        docks = getattr(self._mw, "_plugin_docks", None) or {}
-        dock = docks.get(self.pid)
-        visible = False
-        if dock is not None:
-            try:
-                visible = dock.isVisible()
-            except RuntimeError:
-                visible = False
+        visible = self._mw._plugin_dock_visible(self.pid)
         try:
             set_ui_text(btn, "Fermer le panneau (dock)" if visible else "Ouvrir le panneau (dock)")
         except RuntimeError:
@@ -984,6 +1020,11 @@ class _ElidedPluginName(QtWidgets.QLabel):
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
         self.setToolTip(self._full_text)
         self.setTextInteractionFlags(Qt.NoTextInteraction)
+        self._update_text()
+
+    def set_full_text(self, text):
+        self._full_text = str(text)
+        self.setToolTip(self._full_text)
         self._update_text()
 
     def _update_text(self):
@@ -1379,6 +1420,18 @@ class PluginsPanel(QtWidgets.QWidget):
         for c in self._cards:
             c.refresh_preview_if_visible()
 
+    def sync_card(self, pid):
+        """Remet la carte ``pid`` a l'etat reel du plugin, puis le resume."""
+        for c in self._cards:
+            if c.pid == pid:
+                c.sync_state()
+        self.update_summary()
+
+    def update_dock_buttons(self):
+        """Libelle Ouvrir / Fermer le panneau de chaque carte."""
+        for c in self._cards:
+            c.update_dock_button_text()
+
     def selected_lp(self):
         for lp in self._mw._plugin_loader.plugins:
             if lp.plugin_id == self._selected_pid:
@@ -1407,6 +1460,9 @@ class PluginsPanel(QtWidgets.QWidget):
             anim.stop()
             self._store_hidden(self.hidden_ids() | set(pids))
             self._deactivate(pids)
+        # Les cartes depliees le restent : un rechargement ne doit pas
+        # replier ce que l'utilisateur regardait.
+        expanded_cards = {c.pid for c in self._cards if c.is_expanded()}
         for w in self._blocks:
             w.setParent(None)
             w.deleteLater()
@@ -1446,6 +1502,8 @@ class PluginsPanel(QtWidgets.QWidget):
             self._selected_pid = shown[0].plugin_id
         for c in self._cards:
             c.set_selected(c.pid == self._selected_pid)
+            if c.pid in expanded_cards:
+                c.expand()
         self.update_summary()
         n_hidden = len([lp for lp in loader.plugins if lp.plugin_id in hidden])
         self._b_hidden.setText(str(n_hidden) if n_hidden else "")
@@ -1511,9 +1569,7 @@ class PluginsPanel(QtWidgets.QWidget):
             if pid in loader.enabled_ids():
                 loader.set_enabled(pid, False)
                 changed = True
-            dock = getattr(self._mw, "_plugin_docks", {}).get(pid)
-            if dock is not None:
-                dock.hide()
+            self._mw._discard_plugin_dock(pid)
         if changed:
             self._mw._save_enabled_plugin_ids()
             self._mw._repaint_views()
@@ -1586,7 +1642,12 @@ class PluginsPanel(QtWidgets.QWidget):
 
     def _rebuild_elements(self, lp):
         _clear_sub(self._elem_lay)
-        from frameviewer.plugins.api import FrameViewerPlugin, PluginAPI
+        from frameviewer.plugins.api import (
+            FrameViewerPlugin,
+            PluginAPI,
+            element_swatch,
+            normalize_elements,
+        )
 
         elems = []
         if (
@@ -1607,13 +1668,42 @@ class PluginsPanel(QtWidgets.QWidget):
             return
         states = self._mw._plugin_view_state(lp.plugin_id)["elements"]
         keymap = getattr(lp, "element_keys", None) or {}
-        for key, label in elems:
+        boxes = {}
+        depth = {}
+        for key, label, parent, color in normalize_elements(elems):
             kb = keymap.get(key)
             text = f"{label}   [{kb}]" if kb else label
             cb = QtWidgets.QCheckBox(text)
             cb.setToolTip("Touche clavier : " + kb if kb else "Aucune touche mappée")
             cb.setChecked(bool(states.get(key, True)))
+            if color is not None:
+                cb.setIcon(_swatch(element_swatch(color, cb.isChecked())))
+                if isinstance(color[0], tuple):
+                    cb.toggled.connect(
+                        lambda on, box=cb, c=color: box.setIcon(_swatch(element_swatch(c, on)))
+                    )
             cb.toggled.connect(
                 lambda on, k=key, p=lp.plugin_id: self._mw._on_element_toggled(p, k, on)
             )
-            self._elem_lay.addWidget(cb)
+            depth[key] = depth.get(parent, -1) + 1 if parent else 0
+            if parent:
+                # Grise les enfants d'une case decochee : ils ne s'affichent pas.
+                parent_box = boxes[parent]
+                cb.setEnabled(parent_box.isChecked() and parent_box.isEnabled())
+                parent_box.toggled.connect(
+                    lambda on, child=cb, pb=parent_box: child.setEnabled(on and pb.isEnabled())
+                )
+            row = QtWidgets.QWidget()
+            row_lay = QtWidgets.QHBoxLayout(row)
+            row_lay.setContentsMargins(18 * depth[key], 0, 0, 0)
+            row_lay.addWidget(cb)
+            row_lay.addStretch(1)
+            boxes[key] = cb
+            self._elem_lay.addWidget(row)
+
+
+def _swatch(bgr):
+    """Petit carre de couleur BGR pour la case d'un element."""
+    pix = QtGui.QPixmap(12, 12)
+    pix.fill(QtGui.QColor(int(bgr[2]), int(bgr[1]), int(bgr[0])))
+    return QtGui.QIcon(pix)

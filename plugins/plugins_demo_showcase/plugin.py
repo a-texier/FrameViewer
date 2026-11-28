@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : plugin qui exerce tous les hooks du contrat, commentes
 """Demo showcase -- un seul plugin qui exerce TOUS les hooks du contrat, avec
 un exemple minimal et commente pour chacun. Aucune lib externe (uniquement cv2 +
 numpy du bundle) et aucune dependance a dcp_utils : ce fichier est autonome, on

@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-19
+#### Obj  : tests de l'editeur de graphe, de l'editeur de code et de la console plugin
 from __future__ import annotations
 
 import gc
@@ -564,20 +567,15 @@ def test_plugin_console_streams_records_and_runs_actions(window, monkeypatch):
 
     console._env()
     assert "Diagnostic environnement" in console._view.toPlainText()
-    console._test()
-    assert "aucun plugin selectionne" in loader.log_records()[-1]["text"]
+
+    shown = []
+    monkeypatch.setattr(QtWidgets.QDialog, "exec", lambda dialog: shown.append(dialog) or 0)
 
     class Selected:
         plugin_id = "absent"
         folder = "plugins_absent"
 
     window._plugins_panel.selected = Selected()
-    window._raw = np.zeros((3, 5, 3), np.uint8)
-    console._test()
-    assert "introuvable" in loader.log_records()[-1]["text"] and window.repaints == 1
-
-    shown = []
-    monkeypatch.setattr(QtWidgets.QDialog, "exec", lambda dialog: shown.append(dialog) or 0)
     console._help()
     browser = shown[0].findChild(QtWidgets.QTextBrowser)
     assert "--plugin plugins_absent" in browser.toPlainText()
@@ -590,7 +588,86 @@ def test_plugin_console_streams_records_and_runs_actions(window, monkeypatch):
     console.hide()
     assert not console._timer.isActive()
     console._clear()
-    assert console._view.toPlainText() == ""
+    assert "premier message" not in console._view.toPlainText()
+    assert "Filtre : All" in console._view.toPlainText()
+    console.close()
+
+
+class _ConsolePlugin:
+    def __init__(self, plugin_id, enabled=True):
+        self.plugin_id = plugin_id
+        self.name = plugin_id
+        self.folder = "plugins_" + plugin_id
+        self.enabled = enabled
+        self.instance = object()
+
+
+def test_console_filter_shows_one_plugin_and_reloads_what_it_filters(window):
+    loader = window._plugin_loader
+    alpha, beta = _ConsolePlugin("alpha"), _ConsolePlugin("beta")
+    loader.plugins = [alpha, beta]
+    reloads = []
+    window._reload_plugins_from_settings = lambda: reloads.append("all")
+    window._reload_plugin = lambda pid: reloads.append(pid)
+    loader.log("ligne alpha", pid="alpha")
+    loader.log("ligne beta", pid="beta")
+    loader.log("message de FrameViewer")
+    console = PluginConsoleDialog(window)
+    filter_btn = console.findChild(QtWidgets.QToolButton, "plugin_console_filter")
+    reload_btn = console.findChild(QtWidgets.QPushButton, "plugin_console_reload")
+    assert filter_btn.text() == "Logs : All" and reload_btn.text() == "Reload : All"
+
+    console._fill_filter_menu()
+    labels = [a.text() for a in console._filter_menu.actions() if a.text()]
+    assert labels == ["All (tous les plugins)", "alpha", "beta"]
+    next(a for a in console._filter_menu.actions() if a.text() == "beta").trigger()
+    text = console._view.toPlainText()
+    assert "ligne beta" in text and "ligne alpha" not in text
+    assert "message de FrameViewer" in text  # app messages stay visible
+    assert filter_btn.text() == "Logs : beta" and reload_btn.text() == "Reload : beta"
+    loader.log("encore alpha", pid="alpha")
+    loader.log("encore beta", pid="beta")
+    console._refresh()
+    text = console._view.toPlainText()
+    assert "encore beta" in text and "encore alpha" not in text
+
+    reload_btn.click()
+    console.set_filter(None)
+    reload_btn.click()
+    assert reloads == ["beta", "all"]
+
+    # The filtered plugin turns inactive: the filter stays, and says so.
+    console.set_filter("beta")
+    beta.enabled = False
+    console._refresh()
+    loader.log("x")
+    console._refresh()
+    assert filter_btn.text() == "Logs : beta (inactif)"
+    console._fill_filter_menu()
+    checked = [a.text() for a in console._filter_menu.actions() if a.isChecked()]
+    assert checked == ["beta (inactif)"]
+    loader.plugins = []
+    console._update_filter_labels()
+    assert filter_btn.text() == "Logs : beta (retire)"
+    console.close()
+
+
+def test_console_announces_lost_and_skipped_lines(window, monkeypatch):
+    from frameviewer.ui import plugin_console_dialog as console_mod
+
+    monkeypatch.setattr(console_mod, "DISPLAY_MAX_LINES", 50)
+    loader = window._plugin_loader
+    console = PluginConsoleDialog(window)
+    for index in range(80):
+        loader.log(f"rapide {index}")
+    console._refresh()
+    text = console._view.toPlainText()
+    assert "31 ligne(s) arrivees trop vite non affichee(s)" in text and "rapide 79" in text
+    for index in range(console_mod.LOG_MAX_RECORDS + 20):
+        loader.log(str(index))
+    console._refresh()
+    assert "ligne(s) perdue(s)" in console._view.toPlainText()
+    assert "Perdues" in console._status.text()
     console.close()
 
 
@@ -607,6 +684,8 @@ def test_plugin_help_dialog_lists_hooks_and_api(window):
     dialog = PluginHelpDialog(window)
     text = dialog.findChild(QtWidgets.QTextBrowser).toPlainText()
     assert "get_overlays" in text and "read_csv_dict" in text
+    assert "Comment ca marche (qui appelle quoi, et quand)" in text
+    assert "Quand : overlay_elements" in text and "area='left'" in text
     dialog.close()
 
 

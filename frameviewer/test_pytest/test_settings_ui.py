@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : tests des parametres, de la ligne d'infos et des raccourcis
 """Info bar, user settings persistence, shortcuts, probe and A/B wipe."""
 
 from __future__ import annotations
@@ -224,5 +227,105 @@ def test_layout_menu_entries_have_drawings(qapp):
         for mode, action in window._split_actions.items():
             assert not action.icon().isNull(), mode
             assert not action.icon().pixmap(16, 16).isNull()
+    finally:
+        window.close()
+
+
+def _row_levels(widget):
+    """Niveaux de gris distincts sur la ligne du milieu de la vue rendue."""
+    img = widget.grab().toImage()
+    y = img.height() // 2
+    return {QtGui.qGray(img.pixel(x, y)) for x in range(img.width())}
+
+
+def test_zoom_shows_square_pixels_unless_interpolation_is_checked(qapp):
+    window = _window()
+    try:
+        assert not window.interp_chk.isChecked()
+        view = window.view
+        view.resize(400, 300)
+        view.set_frame(np.array([[0, 255]], np.uint8))
+        assert _row_levels(view) <= {0, 20, 255}  # noir, blanc, fond de la vue
+        window.interp_chk.setChecked(True)
+        assert len(_row_levels(view)) > 10  # degrade bilineaire
+    finally:
+        window.interp_chk.setChecked(False)
+        window.close()
+
+
+def test_memory_gauge_shows_cache_use_on_its_limit_with_zone_colour(qapp):
+    from frameviewer.core.memory import process_rss_bytes
+
+    assert process_rss_bytes() > 0
+    window = _window()
+    try:
+        cache = window._plugin_loader.render_cache
+        assert cache.max_bytes == 768 * 1024 * 1024
+        mo = 1024 * 1024
+        for used, colour in ((100, "#3fae5a"), (500, "#e0a020"), (700, "#d9453b")):
+            cache._bytes = used * mo
+            window._refresh_memory_gauge(force=True)
+            assert window._mem_bar.text() == f"{used} / 768 Mo"
+            assert colour in window._mem_bar.styleSheet()
+        assert "Memoire totale FrameViewer" in window._mem_lbl.text()
+    finally:
+        cache._bytes = 0
+        window.close()
+
+
+def test_grey_explanations_are_folded_at_every_launch(qapp):
+    window = _window()
+    try:
+        window.right_tab.setCurrentWidget(window.params_scroll)
+        window.show()
+        qapp.processEvents()
+        for name in ("plugin_cache_info", "frame_prefetch_info"):
+            note = window.findChild(QtWidgets.QLabel, name)
+            fold = window.findChild(QtWidgets.QToolButton, f"{name}_fold")
+            assert not note.isVisible() and fold.text().startswith("+")
+            fold.click()
+            qapp.processEvents()
+            assert note.isVisible() and fold.text().startswith("-")
+        # the gauge sits right under the "plugin drawings in the ROI" row
+        bar, combo = window._mem_bar, window._plugin_roi_combo
+        assert (
+            bar.mapTo(window, bar.rect().topLeft()).y()
+            > combo.mapTo(window, combo.rect().topLeft()).y()
+        )
+        note = window.findChild(QtWidgets.QLabel, "plugin_cache_info")
+        assert (
+            bar.mapTo(window, bar.rect().topLeft()).y()
+            < note.mapTo(window, note.rect().topLeft()).y()
+        )
+        window._refresh_memory_gauge(force=True)
+        # whole bar styled: no default 1 px chunk drawn over the "0 / 768 Mo" text
+        assert "text-align: center" in bar.styleSheet()
+    finally:
+        window.close()
+
+
+def test_close_signal_and_plugin_unload_for_the_background_mode(qapp):
+    window = _window()
+    got = []
+    window.closed.connect(lambda: got.append(1))
+    try:
+        assert window.background_chk.isChecked() and window.background_enabled()
+        assert "background_mode" in dict(window._persisted_controls())
+        # source run, not the Windows exe: no start with Windows
+        assert not window.autostart_chk.isEnabled()
+        # The thread-owning demo plugin is not in every tree (public sources).
+        lp = next(
+            (p for p in window._plugin_loader.plugins if p.plugin_id == "carre_3_bas_niveau"),
+            None,
+        )
+        thread = lp.instance._thread if lp is not None else None
+        if thread is not None:
+            assert thread.is_alive()  # started in on_load, even while disabled
+        window.show()
+        window.close()
+        assert got == [1]
+        window._plugin_loader.unload_all()
+        if thread is not None:
+            assert not thread.is_alive()
     finally:
         window.close()

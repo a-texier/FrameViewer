@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-19
+#### Obj  : tests des actions de la fenetre principale
 """Actions de la fenetre principale : capture, lecture, clavier, ROI, ouverture
 de medias, glisser-deposer et gestion des plugins."""
 

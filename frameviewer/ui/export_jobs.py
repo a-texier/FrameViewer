@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : exports non bloquants en tache de fond
 """Exports non bloquants.
 
 Un export ne doit ni figer la fenetre principale, ni changer de resultat si

@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : tests du passage theme sombre / clair
 """Conversion sombre -> clair des couleurs d'interface."""
 
 from __future__ import annotations

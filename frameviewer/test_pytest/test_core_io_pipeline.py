@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : tests des lectures d'images et du pipeline de rendu
 from __future__ import annotations
 
 import cv2

@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-19
+#### Obj  : tests des dialogues d'export et de conversion
 """Dialogues d'export et de conversion : clip, morceaux, ROI, calques, YOLO, YUV."""
 
 from __future__ import annotations
@@ -123,15 +126,15 @@ def test_clip_png_export_crops_to_the_roi_and_writes_yolo_boxes(window, tmp_path
     assert len(written) == 2
     assert cv2.imread(str(written[0]), cv2.IMREAD_UNCHANGED).shape[:2] == (4, 6)
     yolo = (out / "annotations.txt").read_text(encoding="utf-8").splitlines()
-    assert yolo[0].split()[0] == "0" and len(yolo) == 3
+    assert len(yolo) == 3
+    # car (2,2)-(8,8) in the crop (3,2) 6x4 -> (0,0)-(5,4), normalised on 6x4
+    assert yolo[0].split()[0] == "0" and yolo[0].split()[2:] == [
+        "0.416667",
+        "0.500000",
+        "0.833333",
+        "1.000000",
+    ]
     assert "frame(s) écrite(s)" in dialog._status.text()
-
-    assert dialog._apply_crop(None) is None
-    dialog._crop_native = (50, 50, 4, 4)
-    image = np.zeros((12, 16), np.uint8)
-    assert dialog._apply_crop(image).shape == (1, 1)
-    dialog._crop_native = (2, 2, 0, 0)
-    assert dialog._apply_crop(image) is image
     dialog.close()
 
 
@@ -326,21 +329,20 @@ def test_roi_export_pads_the_crop_and_writes_a_heatmap(window, tmp_path, monkeyp
     window._roi = (2, 2, 4, 3)
     window._roi_track_id = None
     dialog = RoiConvertDialog(window)
+    assert dialog._zone.mode() == "fixed" and not dialog._panel.offers("copy")
     dialog._panel.set_format("png")
-    dialog._pad_spin.setValue(1)
-    dialog._heat_chk.setChecked(True)
+    dialog._zone.set_padding(1)
+    dialog._zone.set_heatmap(True)
     out = tmp_path / "roi"
     out.mkdir()
     _sync(dialog, monkeypatch)
     _choose_folder(monkeypatch, out)
-    dialog._export()
-    frames = sorted(out.glob("roi*.png"))
-    heatmap = out / "roi_heatmap.png"
+    dialog._extract()
+    heatmap = out / "heatmap.png"
     assert heatmap.is_file() and cv2.imread(str(heatmap)).shape[0] > 256
-    crops = [path for path in frames if path != heatmap]
+    crops = sorted(out.glob("frame_*.png"))
     assert len(crops) == 4
     assert cv2.imread(str(crops[0]), cv2.IMREAD_UNCHANGED).shape[:2] == (5, 6)
-    assert RoiConvertDialog._cut(np.zeros((4, 4)), (1, 1, 0, 2)) is None
     dialog.close()
 
 
@@ -349,19 +351,19 @@ def test_tracked_roi_follows_the_box_and_skips_missing_frames(window, tmp_path, 
     window._roi = (0, 0, 4, 4)
     window._roi_track_id = 2
     dialog = RoiConvertDialog(window)
-    assert dialog._roi_at(0) is None
-    assert dialog._roi_at(1) == (1, 1, 3, 3)
-    assert dialog._crop_rendered_at(0) is None
-    assert dialog._crop_rendered_at(1).ndim == 3
+    assert dialog._zone.mode() == "tracked"
+    assert dialog._geom.region(0) is None
+    assert dialog._geom.region(1) == (1, 1, 3, 3)
+    assert dialog._cut_frame(dialog._snap.raw(0), 0) is None
     rows = []
-    monkeypatch.setattr(dialog, "_write_heatmap", lambda _p, r, _n: rows.extend(r))
-    run_sync(dialog._job_heatmap(str(tmp_path / "h.png"), 4))
+    monkeypatch.setattr(dialog, "_write_heatmap", lambda _p, r, _f: rows.extend(r))
+    run_sync(dialog._job_heatmap(str(tmp_path / "h.png"), range(4)))
     assert len(rows) == 4 and not rows[0].any() and rows[1].any()
     dialog._panel.set_format("mp4")
     _choose_file(monkeypatch, "")
     launched = []
     monkeypatch.setattr(dialog, "_launch", launched.append)
-    dialog._export()
+    dialog._extract()
     assert launched == []
     dialog.close()
 

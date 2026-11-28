@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : conversion de gros medias dans un QThread
 """Convert large media sources in a QThread so the UI remains responsive."""
 
 import os

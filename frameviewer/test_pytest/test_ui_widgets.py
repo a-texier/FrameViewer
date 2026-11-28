@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : tests des widgets (histogramme, colorbar, profils, slider)
 from __future__ import annotations
 
 import numpy as np

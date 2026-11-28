@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : editeur de code de plugin et modele de nouveau plugin
 """PluginEditorDialog : ecrire/modifier un plugin.py depuis l'app, avec une
 liste des "objets" (methodes PluginAPI -- ce qu'on peut LIRE/FAIRE) et des
 "actions/competences" (hooks FrameViewerPlugin -- ce qu'on peut DEFINIR)
@@ -45,6 +48,35 @@ class {cls}(FrameViewerPlugin):
     corner = "tr"              # coin : "tl" | "tr" | "bl" | "br"
     margin = 8                 # marge en pixels depuis le bord
 
+    # --- options de rendu (toutes facultatives) ---------------------------
+    # Les valeurs ci-dessous sont celles par defaut : les garder ne change
+    # rien. Detail : plugin_cache_prefetch.md et plugins/PLUGIN_API.md.
+    #
+    # Ce que renvoie render_overlay : "overlay" = calque BGRA (H, W, 4)
+    # compose sur l'image ; "frame" = image finale BGR (H, W, 3) affichee
+    # telle quelle (le plugin peut modifier toute l'image).
+    RENDER_MODE = "overlay"
+    # True : FrameViewer garde chaque rendu et le resert quand la meme frame
+    # revient. Rendu "pur" exige : memes entrees -> meme image, sans effet de
+    # bord (pas de compteur, pas d'ecriture de fichier).
+    RENDER_CACHE = False
+    # True : cache + rendu en tache de fond des frames avant / apres la
+    # courante (inclut RENDER_CACHE). Rendu pur ET sans Qt : ni widget, ni
+    # api.status ; le slot d'un widget recopie sa valeur dans un attribut puis
+    # appelle api.request_repaint().
+    RENDER_PREFETCH = False
+    # Fenetre propre du pre-rendu, en frames avant / apres la courante.
+    # None : reglages de Parametres > Rendu des plugins (0 a 50). Le plugin
+    # peut depasser 50. Utilise si "Fenetre et memoire" = "Selon le plugin".
+    RENDER_PREFETCH_BEFORE = None
+    RENDER_PREFETCH_AFTER = None
+    # Memoire maximale des rendus en cache de ce plugin, en Mo (les plus
+    # anciens partent au-dela). None : seule la limite commune de 768 Mo.
+    RENDER_CACHE_MB = None
+    # True : les dessins du plugin apparaissent aussi dans la vue ROI
+    # (Parametres > "Dessins plugin dans la ROI" peut forcer Toujours / Jamais).
+    OVERLAY_IN_ROI = False
+
     # ==================================================================
     # CYCLE DE VIE
     # ==================================================================
@@ -56,9 +88,53 @@ class {cls}(FrameViewerPlugin):
         pass
 
     def on_unload(self, api):
-        """Appele avant un rechargement. Libere ici ce que tu as ouvert
-        (fichiers, ressources). Supprime cette methode si inutile."""
+        """Appele avant un rechargement, ou a la fermeture de la fenetre en
+        mode fond. Arrete tes threads, ferme ce que tu as ouvert (fichiers,
+        ressources). Supprime cette methode si inutile."""
         pass
+
+    # ==================================================================
+    # RENDU (overlay code : le modele recommande)
+    # ==================================================================
+    def overlay_elements(self, api):
+        """Liste de (cle, libelle) : une case On/Off par element dessine,
+        affichee sous la carte du plugin. render_overlay lit leur etat avec
+        api.element_enabled(cle). Renvoie [] si aucune case."""
+        return []
+
+    def render_overlay(self, api, frame_idx, size):
+        """Rendu de la frame `frame_idx` ; `size` = (largeur, hauteur) de
+        l'image. Mode "overlay" : calque BGRA (H, W, 4) transparent hors des
+        dessins, ex.
+            import numpy as np, cv2
+            w, h = size
+            layer = np.zeros((h, w, 4), np.uint8)
+            cv2.circle(layer, (w // 2, h // 2), 20, (0, 255, 0, 255), 2)
+            return layer
+        Mode "frame" : image finale BGR, ex. a partir de
+        api.displayed_frame(frame_idx) (image affichee, avec LUT) ou de
+        api.raw_frame(frame_idx) (donnees brutes). None = rien a dessiner."""
+        return None
+
+    def render_panel(self, api, frame_idx, size):
+        """Image (BGR/BGRA) affichee DANS la carte du plugin, ou None."""
+        return None
+
+    # ==================================================================
+    # INTERACTIVITE (coordonnees IMAGE)
+    # ==================================================================
+    def on_view_hover(self, api, frame_idx, x, y):
+        """Survol de l'image : memorise un etat, puis api.request_repaint()
+        s'il change (render_overlay le relit)."""
+        pass
+
+    def on_view_click(self, api, frame_idx, x, y):
+        """Clic sur l'image : pose une selection, puis api.request_repaint()."""
+        pass
+
+    def on_view_key(self, api, frame_idx, key, text):
+        """Touche non utilisee par l'appli. Renvoie True si traitee."""
+        return False
 
     # ==================================================================
     # DESSIN PAR FRAME

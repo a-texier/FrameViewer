@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : conversion entre calques de boites suivies et datasets YOLO
 """Convert between tracked-box layers and frame-centric YOLO datasets.
 
 The layouts model different concepts: tracked rows preserve object identity

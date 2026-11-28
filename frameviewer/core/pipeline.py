@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : pipeline de rendu d'une frame : intensites, contraste, LUT, filtres
 """Frame rendering pipeline: 3D LUTs, windowing, filters, color maps and blend.
 
 Frames enter and leave this module as NumPy arrays. See

@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-13
+#### Obj  : ouvre l'explorateur de fichiers sur une source
 """Ouvre l'explorateur de fichiers du systeme sur une source."""
 
 import os

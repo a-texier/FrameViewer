@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : tests offscreen des donnees du tutoriel et des vues liees
 """Focused offscreen regression tests for tutorial data and linked views."""
 
 from __future__ import annotations

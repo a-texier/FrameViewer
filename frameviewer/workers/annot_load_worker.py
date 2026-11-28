@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : chargement en fond d'un gros dossier d'annotations
 """Load a potentially large folder of per-frame annotations in the background.
 
 Directory loading used to block the GUI because it may require thousands of

@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : tests de la fenetre principale (langue, vues liees, scenarios)
 from __future__ import annotations
 
 

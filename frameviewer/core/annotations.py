@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : dessin des boites d'annotation sur une frame BGR
 """Draw tracked and YOLO annotation boxes on a BGR frame."""
 
 import cv2

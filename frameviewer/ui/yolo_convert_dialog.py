@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : dialogue de conversion vers YOLO
 """YoloConvertDialog : conversion bidirectionnelle .ver <-> dataset YOLO
 (Ultralytics), avec split train/val/test configurable (ex. 80/10/10 ou
 100/0/0). Recoit l'instance MainWindow (`mw`) en parametre, comme les autres

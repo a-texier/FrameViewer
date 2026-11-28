@@ -1,0 +1,25 @@
+# frame;niveau;mission_id;message
+0;ok;M1;Debut de mission : Reconnaissance nord
+75;info;M1;Evenement info a la frame 75
+82;warn;M1;Evenement warn a la frame 82
+107;error;M1;Evenement error a la frame 107
+116;info;M1;Evenement info a la frame 116
+179;info;M1;Fin de mission : Reconnaissance nord
+131;ok;M2;Debut de mission : Escorte convoi
+194;warn;M2;Evenement warn a la frame 194
+228;warn;M2;Evenement warn a la frame 228
+275;error;M2;Evenement error a la frame 275
+287;ok;M2;Evenement ok a la frame 287
+311;info;M2;Fin de mission : Escorte convoi
+311;ok;M3;Debut de mission : Surveillance port
+324;warn;M3;Evenement warn a la frame 324
+396;ok;M3;Evenement ok a la frame 396
+458;info;M3;Evenement info a la frame 458
+473;ok;M3;Evenement ok a la frame 473
+479;info;M3;Fin de mission : Surveillance port
+479;ok;M4;Debut de mission : Retour base
+490;ok;M4;Evenement ok a la frame 490
+515;ok;M4;Evenement ok a la frame 515
+566;info;M4;Evenement info a la frame 566
+596;info;M4;Evenement info a la frame 596
+599;info;M4;Fin de mission : Retour base

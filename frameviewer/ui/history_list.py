@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : historique des sources ouvertes dans la session
 """Liste des sources ouvertes cette session (historique), avec badge
 type/bit-depth + pastille gris/couleur, et glisser vers un bloc du split."""
 

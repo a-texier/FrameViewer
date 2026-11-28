@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-12
+#### Obj  : tests des formats de conversion
 """Conversion : format puis options selon la donnee d'entree."""
 
 from __future__ import annotations
@@ -145,7 +148,7 @@ def test_ffmpeg_encoders_write_odd_sized_frames(tmp_path, encoder):
     cap = cv2.VideoCapture(str(out))
     ok, frame = cap.read()
     cap.release()
-    assert ok and frame.shape[:2] == (242, 322)  # complete en dimensions paires
+    assert ok and frame.shape[:2] == (241, 321)  # taille impaire gardee (4:4:4)
 
 
 @needs_ffmpeg

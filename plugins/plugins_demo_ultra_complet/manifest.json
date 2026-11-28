@@ -1,0 +1,36 @@
+{
+ "name": "Demo ultra complet - missions",
+ "kind": "code",
+ "frame_input": "Current Frame",
+ "inputs": [
+  {
+   "name": "missions"
+  },
+  {
+   "name": "cibles"
+  },
+  {
+   "name": "zones"
+  },
+  {
+   "name": "trajectoire"
+  },
+  {
+   "name": "evenements"
+  }
+ ],
+ "element_keys": {
+  "mission": "m",
+  "mission:zone": "m",
+  "mission:interdit": "m",
+  "cibles": "m",
+  "cibles:vehicule": "m",
+  "cibles:personne": "m",
+  "cibles:bateau": "m",
+  "cibles:drone": "m",
+  "trajet": "m",
+  "hud": "m",
+  "sidecar": "m"
+ },
+ "group": "Reference"
+}

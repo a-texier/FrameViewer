@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : icones vectorielles dessinees en QPainter
 """Icones vectorielles dessinees a la volee (QPainter), sans dependre d'une
 police d'emoji. Sur Linux sans police emoji, les glyphes emoji s'affichent
 en rectangles (tofu) : ces icones les remplacent partout.
@@ -339,7 +342,20 @@ def _layout_temporal(p):
     p.drawPolyline(QtGui.QPolygonF(_pt([(10.5, 7.5), (12, 9), (10.5, 10.5)])))
 
 
+def _arrow_right(p):
+    p.drawLine(QtCore.QPointF(2.5, 9), QtCore.QPointF(14.5, 9))
+    p.drawPolyline(QtGui.QPolygonF(_pt([(10.5, 5), (14.5, 9), (10.5, 13)])))
+
+
+def _reload(p):
+    p.drawArc(QtCore.QRectF(3.5, 3.5, 11, 11), 60 * 16, 290 * 16)
+    p.setBrush(p.pen().color())
+    p.drawPolygon(QtGui.QPolygonF(_pt([(10.5, 1.8), (14.2, 4.6), (10.2, 6.4)])))
+
+
 _DRAW = {
+    "arrow_right": _arrow_right,
+    "reload": _reload,
     "camera": _camera,
     "speaker": _speaker,
     "speaker_muted": _speaker_muted,

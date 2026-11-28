@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : theme sombre / clair de toute l'interface
 """Theme sombre / clair applique a toute l'interface.
 
 L'interface a ete dessinee en sombre et beaucoup de widgets portent leurs

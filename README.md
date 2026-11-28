@@ -98,7 +98,7 @@ virtual environment. Install the requirements, then run:
 .\.venv\Scripts\python.exe rebuild_standalone.py
 ```
 
-The generated application and the two demonstration plugins are written to
+The generated application and the three demonstration plugins are written to
 `release/`. Use `python rebuild_standalone.py --check` for a fast environment
 and source validation without creating an executable.
 
@@ -106,6 +106,8 @@ and source validation without creating an executable.
 
 - `plugins_demo_showcase`: overview of the public plugin API.
 - `plugins_demo_2_multivue_kpts`: synchronized multi-view keypoint example.
+- `plugins_demo_ultra_complet`: reference plugin using the whole API on
+  generated mission data (left, top and bottom docks, five input formats).
 
 Each plugin is loaded from the `plugins/` directory next to the source tree or
 next to the standalone executable. See `plugins/PLUGIN_API.md` for the API.
@@ -117,7 +119,7 @@ next to the standalone executable. See `plugins/PLUGIN_API.md` for the API.
 - `frameviewer/ui`: PySide6 interface.
 - `frameviewer/plugins`: plugin loader and public API.
 - `frameviewer/test_pytest`: themed backend, frontend and integration tests.
-- `plugins`: the two demonstration plugins.
+- `plugins`: the three demonstration plugins.
 - `data_test`: writable tutorial seeds (RGB, IR, annotations and plugin CSVs).
 - `rebuild_standalone.py`: reproducible PyInstaller build entry point.
 

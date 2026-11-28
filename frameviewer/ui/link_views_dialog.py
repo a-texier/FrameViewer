@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : editeur des frames de depart des vues liees
 """Compact editor for linked multi-view starting frames."""
 
 from PySide6 import QtCore, QtWidgets

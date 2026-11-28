@@ -67,11 +67,19 @@ off) via `on_view_click`, touche `c` = deselection via `on_view_key`.
 
 ### Cycle de vie
 - `on_load(self, api)` : appele une fois au (re)chargement. Init des attributs.
-- `on_unload(self, api)` : avant un rechargement. Liberer des ressources.
+- `on_unload(self, api)` : avant un rechargement, et quand la fenetre est
+  detruite en mode fond (fermeture). Appele pour tout plugin charge, active ou
+  non : arreter ici un thread demarre dans `on_load`.
 
 ### Overlay code (le modele recommande)
 - `overlay_elements(self, api) -> [(cle, libelle), ...]` : elements dessinables
   toggleables. FrameViewer affiche une case On/Off par element sous la carte.
+  Forme longue `(cle, libelle, parent, couleur)` : `parent` = cle de la case qui
+  la contient (enfant grise et eteint si le parent est decoche), `couleur` =
+  pastille BGR fixe, ou paire `(cochee, decochee)` pour une pastille qui suit la
+  case, ex. `((0, 200, 0), (0, 0, 220))` vert / rouge. La liste est lue apres
+  `on_load`, a la mise a jour de la carte et sur `api.refresh_elements()`,
+  jamais pendant le rendu.
 - `render_overlay(self, api, frame_idx, size) -> ndarray BGRA (H,W,4) | None` :
   overlay transparent plein cadre, compose au niveau pixel (suit le zoom, va a
   l'export et au multivue). `size = (w, h)`. Dessine en cv2 sur
@@ -88,6 +96,47 @@ off) via `on_view_click`, touche `c` = deselection via `on_view_key`.
   `text` = le caractere ('s', 'c'...) ou '' pour une touche speciale. Renvoyer
   **True** si tu traites la touche (sinon elle poursuit son chemin). Souvent
   combine a une selection posee au clic / au survol.
+- `on_frame_changed(self, api, frame_idx)` : apres chaque changement de frame de
+  la vue principale, dans le thread interface. Pour mettre a jour un dock
+  (compteur, ligne de journal) ; le dessin reste dans `render_overlay`.
+
+### Mode de rendu, cache, ROI (attributs de classe, tous optionnels)
+- `RENDER_MODE = "overlay"` (defaut) ou `"frame"` : en mode frame,
+  `render_overlay` renvoie l'**image finale** BGR uint8 `(h, w, 3)` (ou une
+  QImage), en general construite depuis `api.displayed_frame(frame_idx)`.
+  FrameViewer l'affiche telle quelle ; zoom, clics, ROI, boites `.ver` et
+  plugins overlay restent geres par l'appli, par-dessus.
+- `RENDER_CACHE = True` : rendu pur (memes entrees -> meme image, aucun effet
+  de bord) ; FrameViewer garde les rendus en cache LRU (768 Mo pour tous les
+  plugins ; un calque overlay n'est garde que sur sa zone dessinee ; les rendus
+  d'un plugin desactive sont jetes). Rendu toujours dans le thread de
+  l'interface : Qt reste permis.
+- `RENDER_PREFETCH = True` : en plus, appelable depuis un thread : pas de
+  widget Qt (recopier la valeur d'un widget dans un attribut depuis son slot,
+  puis `api.request_repaint()`), pas de `api.status`. Les frames voisines sont
+  rendues en tache de fond.
+- `OVERLAY_IN_ROI = True` : le rendu apparait aussi dans la vue ROI.
+- `RENDER_PREFETCH_BEFORE = 4`, `RENDER_PREFETCH_AFTER = 10` : fenetre de
+  pre-rendu propre au plugin (peut depasser 50) ; `RENDER_CACHE_MB = 200` :
+  memoire max de ses rendus. Appliques sous "Fenetre et memoire : Selon le
+  plugin" (defaut), ignores sous "Reglages FrameViewer". `None` par defaut.
+- Etat interne modifie (dock, selection) : `api.request_repaint()` invalide le
+  cache du plugin ; `api.invalidate_render_cache()` l'invalide sans redessiner.
+- Detail, exemple de curseur, garde-fous et mesures : docs/plugins.md,
+  "Cache et pre-rendu" ; comparaison des trois facons : plugins `plugins_carre_*`.
+  Exemple : `plugins/plugins_demo_frame_mode/`.
+- En rendu pre-charge (thread de `RENDER_PREFETCH`), `api.add_dock` et
+  `api.map_csv_columns` levent une erreur : les appeler depuis `on_load` ou
+  `on_drop`, jamais depuis `render_overlay`.
+
+### Langue et exports
+- Le bouton **?** (onglet Plugins) resume ces hooks en FR ou en ENG selon la
+  langue de l'appli. Les textes du plugin (libelles, docks, `api.log`) ne sont
+  pas traduits par l'appli.
+- Un CSV depose sur le plugin est re-indexe a l'export (plage IN->OUT,
+  elagage 1 sur N, morceaux concatenes) s'il a une colonne de frame
+  (`frame`, `frame_id`, `num_image`...) : voir docs/plugins.md,
+  "Donnees deposees et exports".
 
 ### Anciens hooks (toujours supportes)
 - `get_overlays(self, api, frame_idx) -> [dict, ...]` : formes au schema SIDECAR
@@ -112,6 +161,7 @@ off) via `on_view_click`, touche `c` = deselection via `on_view_key`.
 ### Sequence / frame
 - `api.frame_count() -> int`
 - `api.current_frame_index() -> int`
+- `api.go_to_frame(idx)` : affiche la frame `idx` (bornee). Interdit en pre-rendu.
 - `api.image_size() -> (w, h)`
 - `api.source_name() -> str`
 - `api.raw_frame(idx=None) -> ndarray | None` : frame brute (avant LUT/contraste).
@@ -129,10 +179,26 @@ off) via `on_view_click`, touche `c` = deselection via `on_view_key`.
 - `api.map_csv_columns(csv_path, roles, optional_roles=None, remember_key=None,
   title=None)` : dialogue pour associer des roles semantiques aux colonnes
   reelles d'un CSV (memorise le mapping). Pour les CSV a colonnes variables.
+- Gros CSV (centaines de Mo) : `FrameCsv(path)` de
+  `frameviewer.plugins.csv_slices` lit par tranches un CSV trie par sa
+  colonne `frame`. `rows(frame)` renvoie les lignes de la frame (listes de
+  str, noms dans `.columns`), `.first` / `.last` / `.frame_count` les bornes,
+  `close()` dans `on_unload`. Ouverture immediate, blocs de 64 frames, 4 en
+  memoire au plus, utilisable depuis un thread. Exemple : les plugins carre.
 
 ### Interface
-- `api.add_dock(widget, title, area="right")` : ajoute un QDockWidget.
+- `api.add_dock(widget, title, area="right")` : ajoute un QDockWidget,
+  `area` = `left` | `right` | `top` | `bottom`. Il est groupe en onglet avec un
+  dock plugin deja ouvert dans la MEME zone. `build_panel` peut en ouvrir
+  plusieurs (ex. reglages a gauche, timeline en haut, journal en bas) : le
+  bouton de la carte les montre / cache ensemble, un reload les ferme tous et
+  les reconstruit.
 - `api.add_menu_action(label, callback)` : bouton dans la section Actions.
+- `api.setting(cle, defaut=None)` / `api.set_setting(cle, valeur)` : reglage du
+  plugin garde entre deux sessions (valeur JSON, fichier settings.ini de
+  l'utilisateur). `set_setting` est interdit en pre-rendu.
+
+Exemple qui utilise tout ce qui precede : `plugins/plugins_demo_ultra_complet/`.
 
 ### Libs externes (conda / venv) -- l'exe reste minimal
 L'exe n'embarque que le coeur (numpy, opencv, PySide6). Une lib lourde ou

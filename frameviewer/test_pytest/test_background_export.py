@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : tests des exports non bloquants
 """Exports non bloquants : etat fige, dialogue non modal, annulation."""
 
 from __future__ import annotations

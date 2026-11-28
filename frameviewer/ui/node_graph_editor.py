@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : editeur visuel du graphe de blocs des plugins
 """Editeur de graphe de noeuds (voir frameviewer/plugins/graph.py) : un
 mini-langage visuel pour construire un plugin "formes" (hook get_overlays)
 sans ecrire de Python.

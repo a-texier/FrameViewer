@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : extensions de medias, palettes LUT et couleurs nommees
 """Shared media extensions, LUT palettes, and named colors."""
 
 import cv2

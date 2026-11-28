@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : panneau de la ROI : vue zoomee et statistiques
 """Panneau de selection (ROI) : mini-histogramme du crop + statistiques."""
 
 import numpy as np
@@ -7,6 +10,7 @@ from PySide6.QtCore import Qt
 
 from frameviewer.ui.i18n import set_ui_pair, set_ui_text, ui_text
 from frameviewer.ui.theming import ui_color
+from frameviewer.ui.video_widget import scaling_mode
 
 
 class MiniHist(QtWidgets.QWidget):
@@ -84,9 +88,9 @@ class RoiPanel(QtWidgets.QWidget):
 
         self.convert_btn = QtWidgets.QPushButton("Convertir…")
         self.convert_btn.setToolTip(
-            "Exporte cette ROI (fixe, ou suivant une boîte .ver si un suivi\n"
-            "est actif) sur toute la séquence : MP4 / SPECIALIZED / dossier PNG,\n"
-            "avec option heatmap des histogrammes."
+            "Ouvre Convertir sur toute la séquence, zone exportée réglée\n"
+            "sur cette ROI (suivant la boîte .ver si un suivi est actif) :\n"
+            "marge, heatmap des histogrammes et élagage dans le dialogue."
         )
         self.convert_btn.clicked.connect(self.convertRequested.emit)
 
@@ -136,7 +140,7 @@ class RoiPanel(QtWidgets.QWidget):
         sz = self.crop_label.size()
         if sz.isEmpty() or sz.width() < 4 or sz.height() < 4:
             return
-        pm = self._raw_pm.scaled(sz, Qt.KeepAspectRatio, Qt.FastTransformation)
+        pm = self._raw_pm.scaled(sz, Qt.KeepAspectRatio, scaling_mode())
         # blockSignals empeche le setPixmap de declencher un updateGeometry
         self.crop_label.blockSignals(True)
         self.crop_label.setPixmap(pm)

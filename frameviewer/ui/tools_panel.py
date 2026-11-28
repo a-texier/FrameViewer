@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : panneau Outils : mesures, profils, regle, sonde
 """Panneau Outils TI (facon FIJI) : ROI+FFT2D, profil de ligne, regle,
 soustraction temporelle -- sections repliables."""
 

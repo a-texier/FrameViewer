@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : modele du graphe de blocs pour creer un plugin sans code
 """Block-graph model for building shape plugins without writing Python.
 
 The deliberately focused graph reads CSV values, combines or compares them,

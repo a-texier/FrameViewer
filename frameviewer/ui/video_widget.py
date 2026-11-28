@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : vue image centrale : peinture Qt, zoom, pan, souris
 """Vue image centrale : zoom/pan, ROI, ligne de profil, regle, dessin des
 overlays SIDECAR."""
 
@@ -30,6 +33,22 @@ def probe_text(raw, x, y):
     return f"x= {x}   y= {y}   v= {vtxt}"
 
 
+def scaling_mode():
+    """Mode Qt de mise a l'echelle des images affichees (vues, crop ROI)."""
+    return Qt.SmoothTransformation if VideoWidget.smooth_scaling else Qt.FastTransformation
+
+
+def set_smooth_scaling(on):
+    """Active/coupe l'interpolation pour toutes les vues, en direct."""
+    VideoWidget.smooth_scaling = bool(on)
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        return
+    for w in app.allWidgets():
+        if isinstance(w, VideoWidget):
+            w.update()
+
+
 class VideoWidget(QtWidgets.QWidget):
     clicked = QtCore.Signal(int, int)  # coordonnees image
     roiChanged = QtCore.Signal(int, int, int, int)  # x, y, w, h (image)
@@ -37,6 +56,8 @@ class VideoWidget(QtWidgets.QWidget):
     rulerChanged = QtCore.Signal(object)  # list of (x,y) tuples (règle)
     hovered = QtCore.Signal(int, int)  # survol : coordonnees image (-1,-1 = sortie)
     viewChanged = QtCore.Signal()  # zoom / pan modifié (pour lier les vues)
+    # reglage global : par defaut pixels carres nets au zoom (couleur brute)
+    smooth_scaling = False
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -260,7 +281,7 @@ class VideoWidget(QtWidgets.QWidget):
             return
         self._geom()
         target = QtCore.QRectF(self._ox, self._oy, self._iw * self._scale, self._ih * self._scale)
-        p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, True)
+        p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, VideoWidget.smooth_scaling)
         p.drawPixmap(target, self._pixmap, QtCore.QRectF(self._pixmap.rect()))
 
         self._draw_overlays(p)

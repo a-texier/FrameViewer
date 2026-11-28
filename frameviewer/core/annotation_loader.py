@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : chargement des annotations (boites suivies, YOLO)
 """Load annotations from tracked-box and YOLO layouts.
 
 Merged YOLO files use one ``frame_id class cx cy width height`` row per box.

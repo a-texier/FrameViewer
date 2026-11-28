@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : lance toute la chaine de verification publique
 """Run the complete public FrameViewer verification chain."""
 
 from __future__ import annotations

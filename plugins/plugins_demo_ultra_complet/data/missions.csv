@@ -1,0 +1,5 @@
+mission_id,nom,frame_debut,frame_fin,couleur,x0,y0,x1,y1,priorite
+M1,Reconnaissance nord,0,179,#3cb4ff,0.05,0.05,0.55,0.45,2
+M2,Escorte convoi,131,311,#50e050,0.3,0.35,0.95,0.75,1
+M3,Surveillance port,311,479,#ffa040,0.1,0.5,0.6,0.95,3
+M4,Retour base,479,599,#d060ff,0.45,0.1,0.95,0.6,2

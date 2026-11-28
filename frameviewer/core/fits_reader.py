@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-19
+#### Obj  : lecture des images FITS non compressees
 """Reader for uncompressed FITS images (Flexible Image Transport System).
 
 A FITS file is a chain of HDUs (header + data), each padded to 2880-byte
@@ -18,6 +21,8 @@ from __future__ import annotations
 import os
 
 import numpy as np
+
+from frameviewer.core.io_utils import ReopeningFile
 
 BLOCK = 2880
 CARD = 80
@@ -113,6 +118,9 @@ class FitsSequence:
                 )
             raise IOError("Aucune image lisible dans le FITS.")
         self.count = len(self._frames)
+        # Indexing is done: frame reads go through a handle that survives a
+        # network share dropping for a few seconds.
+        self._f = ReopeningFile(path, handle=self._f)
 
     def _index_hdu(self, cards: dict, data_start: int, hdu_num: int) -> int:
         """Register the planes of an image HDU; return 1 for a skipped table."""
@@ -149,18 +157,18 @@ class FitsSequence:
             return None
         offset, shape, bitpix, bzero, bscale = self._frames[idx]
         nbytes = shape[0] * shape[1] * abs(bitpix) // 8
-        self._f.seek(offset)
-        buf = self._f.read(nbytes)
+        buf = self._f.read_at(offset, nbytes)
         if len(buf) < nbytes:
             return None
         raw = np.frombuffer(buf, dtype=_DTYPES[bitpix]).reshape(shape)
         return np.ascontiguousarray(_scaled(raw, bitpix, bzero, bscale))
 
+    def reopen(self) -> None:
+        """Fresh file handle after a network drop; OSError while unreachable."""
+        self._f.reopen()
+
     def close(self) -> None:
-        try:
-            self._f.close()
-        except OSError:
-            pass
+        self._f.close()
 
 
 def _data_bytes(cards: dict) -> int:

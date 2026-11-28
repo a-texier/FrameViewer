@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : export personnalise des calques .ver
 """Export custom des calques .ver : barre de plage de frames a 2 poignees
 (_RangeBar) + dialogue de reorganisation (eclater/fusionner les tracks)."""
 

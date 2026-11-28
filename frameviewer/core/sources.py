@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : sources de medias indexees (images, video, SPECIALIZED, FITS, YUV)
 """Indexed media-source abstractions used by the rendering pipeline.
 
 Concrete implementations cover video, image sequences, raw streams and
@@ -11,7 +14,7 @@ import time
 import cv2
 import numpy as np
 
-from .io_utils import imread_unicode
+from .io_utils import RetryPolicy, SourceUnavailableError, folder_reachable, read_file_bytes
 from .feature_registry import operation_for_path
 from .pipeline import blend_frames, render_frame
 
@@ -71,6 +74,10 @@ def _fourcc_text(value):
     return text if text.isprintable() else ""
 
 
+class _StreamLost(Exception):
+    """A video read failed because the file itself became unreachable."""
+
+
 class VideoSource:
     is_raw = False
 
@@ -96,6 +103,10 @@ class VideoSource:
         # Once random access fails, use sequential decoding with rewind as the
         # reliable fallback.
         self._seek_unreliable = False
+        # True while the file cannot be reached (network share down): get()
+        # then answers None without touching the share and probe() reopens.
+        self.unavailable = False
+        self._retry = RetryPolicy()
 
     @property
     def count(self):
@@ -130,6 +141,9 @@ class VideoSource:
         Containers often over-estimate CAP_PROP_FRAME_COUNT (VFR, mkv, ts);
         without this the last indices would keep failing.
         """
+        if not self._file_reachable():
+            # Network drop, not the end of the stream: keep the count.
+            raise _StreamLost()
         if frames_read > 0 and (not self._count_known or frames_read < self._count):
             self._count = frames_read
             self._count_known = True
@@ -151,7 +165,49 @@ class VideoSource:
             self._count = max(self._count, idx + 2)
         return frame
 
+    def _file_reachable(self):
+        try:
+            os.stat(self.path)
+        except OSError:
+            return False
+        return True
+
+    def _reopen(self):
+        """Fresh capture: the old one keeps failing once its share dropped."""
+        cap = cv2.VideoCapture(self.path)
+        if not cap.isOpened():
+            cap.release()
+            raise OSError(f"OpenCV ne parvient pas a rouvrir: {self.path}")
+        self.close()
+        self.cap = cap
+        self._next = 0
+
     def get(self, idx):
+        """Frame ``idx``; ``None`` (and ``unavailable``) while the file is unreachable."""
+        if self.unavailable:
+            return None
+        try:
+            try:
+                return self._get_frame(idx)
+            except _StreamLost:
+                self._retry.call(lambda: os.stat(self.path))
+                self._reopen()
+                return self._get_frame(idx)
+        except (_StreamLost, OSError):
+            self.unavailable = True
+            return None
+
+    def probe(self):
+        """One reconnection attempt (blocking, meant for a worker thread)."""
+        try:
+            self._reopen()
+        except OSError:
+            return False
+        self._retry.failing = False
+        self.unavailable = False
+        return True
+
+    def _get_frame(self, idx):
         if idx < 0:
             idx = 0
         if self._seek_unreliable:
@@ -181,6 +237,8 @@ class VideoSource:
         return frame
 
     def close(self):
+        # A closed source is no longer waited for (see ui/source_watch.py).
+        self.unavailable = False
         try:
             self.cap.release()
         except Exception:
@@ -199,6 +257,27 @@ class VideoSource:
         return os.path.splitext(os.path.basename(self.path))[0]
 
 
+def _read_frame_file(src, path):
+    """Bytes of one per-frame file; flags ``src.unavailable`` on a network drop."""
+    if src.unavailable:
+        return None
+    try:
+        return read_file_bytes(path, src._retry)
+    except SourceUnavailableError:
+        src._lost_path = path
+        src.unavailable = True
+        return None
+
+
+def _probe_folder(src):
+    """Reconnection check for one-file-per-frame sources: the folder answers."""
+    if not folder_reachable(src._lost_path or src.paths[0]):
+        return False
+    src._retry.failing = False
+    src.unavailable = False
+    return True
+
+
 class ImageSequenceSource:
     is_raw = False
 
@@ -209,6 +288,9 @@ class ImageSequenceSource:
         self._fps = fps
         self._label = label
         self._dir = directory or os.path.dirname(os.path.abspath(self.paths[0]))
+        self.unavailable = False
+        self._lost_path = ""
+        self._retry = RetryPolicy()
 
     @property
     def count(self):
@@ -221,10 +303,20 @@ class ImageSequenceSource:
     def get(self, idx):
         if idx < 0 or idx >= len(self.paths):
             return None
-        return imread_unicode(self.paths[idx], cv2.IMREAD_UNCHANGED)
+        data = _read_frame_file(self, self.paths[idx])
+        if data is None or data.size == 0:
+            return None
+        try:
+            return cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+        except cv2.error:
+            return None
+
+    def probe(self):
+        """One reconnection attempt (blocking, meant for a worker thread)."""
+        return _probe_folder(self)
 
     def close(self):
-        pass
+        self.unavailable = False
 
     @property
     def name(self):
@@ -258,6 +350,9 @@ class YuvSource:
         self._fps = fps
         self._label = label
         self._dir = directory or os.path.dirname(os.path.abspath(self.paths[0]))
+        self.unavailable = False
+        self._lost_path = ""
+        self._retry = RetryPolicy()
 
     @property
     def count(self):
@@ -270,14 +365,17 @@ class YuvSource:
     def get(self, idx):
         if idx < 0 or idx >= len(self.paths):
             return None
-        try:
-            data = np.fromfile(self.paths[idx], dtype=np.uint8)
-        except OSError:
+        data = _read_frame_file(self, self.paths[idx])
+        if data is None:
             return None
         return decode_yuv(data, self.width, self.height, self.fmt)
 
+    def probe(self):
+        """One reconnection attempt (blocking, meant for a worker thread)."""
+        return _probe_folder(self)
+
     def close(self):
-        pass
+        self.unavailable = False
 
     @property
     def name(self):
@@ -304,6 +402,7 @@ class SpecializedSource:
         self.path = path
         self.seq = open_source(path)
         self._fps = 25.0
+        self.unavailable = False
 
     @property
     def count(self):
@@ -314,7 +413,27 @@ class SpecializedSource:
         return self._fps
 
     def get(self, idx):
-        return self.seq.get(idx)
+        """Frame ``idx``; ``None`` (and ``unavailable``) while the file is unreachable."""
+        if self.unavailable:
+            return None
+        try:
+            return self.seq.get(idx)
+        except SourceUnavailableError:
+            self.unavailable = True
+            return None
+
+    def probe(self):
+        """One reconnection attempt (blocking, meant for a worker thread)."""
+        reopen = getattr(self.seq, "reopen", None)
+        try:
+            if callable(reopen):
+                reopen()
+            else:
+                os.stat(self.path)
+        except OSError:
+            return False
+        self.unavailable = False
+        return True
 
     def frame_metadata(self, idx):
         """Per-frame metadata from the format reader, [] when it has none."""
@@ -322,6 +441,7 @@ class SpecializedSource:
         return fn(idx) if callable(fn) else []
 
     def close(self):
+        self.unavailable = False
         try:
             self.seq.close()
         except Exception:

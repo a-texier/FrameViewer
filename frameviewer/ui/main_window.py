@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : fenetre principale : etat, ouverture, navigation, affichage, parametres
 """Fenetre principale : barre d'outils, docks, navigation, dispatch
 d'ouverture. Le gros morceau (~3600 lignes) -- volontairement pas eclate en
 sous-classes (voir docs/architecture.md), seulement deplace tel quel."""
 
 import os
+import threading
 import time as _time
 
 import cv2
@@ -43,6 +47,7 @@ from frameviewer.core.annotations import (
 )
 from frameviewer.core.constants import COLORMAPS, IMAGE_EXTS, SIGNED_DIFF_LUT, VIDEO_EXTS
 from frameviewer.core.export_formats import Mp4Writer
+from frameviewer.core.memory import process_rss_bytes
 from frameviewer.core.feature_registry import extensions_for_kind, operation_for_kind, supports_path
 from frameviewer.core.io_utils import fmt_time, list_files, list_images, natural_sort
 from frameviewer.core.pipeline import (
@@ -52,7 +57,7 @@ from frameviewer.core.pipeline import (
     render_frame,
     to_intensity,
 )
-from frameviewer.core.plugin_render import alpha_over, composite_patches
+from frameviewer.core.plugin_render import alpha_over, composite_patches, crop_layer
 from frameviewer.core.sources import (
     FusionSource,
     ImageSequenceSource,
@@ -77,6 +82,7 @@ from frameviewer.ui.i18n import (
     LocalizedStatusBar,
     UiTranslationController,
     normalize_language,
+    set_ui_pair,
     set_ui_text,
     set_ui_tooltip,
     translate_text,
@@ -84,6 +90,8 @@ from frameviewer.ui.i18n import (
 from frameviewer.ui.layer_export_dialog import LayerExportDialog
 from frameviewer.ui.link_views_dialog import LinkViewsDialog
 from frameviewer.ui.reveal import reveal_path
+from frameviewer.ui.step_buttons import NO_STEP_BUTTONS
+from frameviewer.ui.source_watch import source_watcher
 from frameviewer.ui.yolo_convert_dialog import YoloConvertDialog
 from frameviewer.ui.multiview import BaseViewFrame, FrameSlider, PrimaryFrame, SplitCanvas
 from frameviewer.ui.shortcuts import (
@@ -99,7 +107,7 @@ from frameviewer.ui.shortcuts import (
 from frameviewer.ui.theme import _APP_LOGO_B64
 from frameviewer.ui.theming import apply_theme, themed_html
 from frameviewer.ui.tools_panel import ToolsPanel
-from frameviewer.ui.video_widget import VideoWidget, probe_text
+from frameviewer.ui.video_widget import VideoWidget, probe_text, set_smooth_scaling
 from frameviewer.plugins.loader import PluginLoader
 from frameviewer.workers.annot_load_worker import AnnotFolderLoadWorker
 from frameviewer.workers.prefetch_thread import _PrefetchThread
@@ -113,7 +121,185 @@ SEQUENCE_FORMAT_EXTS = extensions_for_kind("sequence_format")
 OVERLAY_FORMAT_EXTS = extensions_for_kind("overlay_format")
 
 
+PLUGIN_CACHE_INFO = (
+    "Les variables, declarees dans le code du plugin :\n"
+    "- RENDER_CACHE = True : FrameViewer garde chaque rendu et le resert quand\n"
+    "  la meme frame revient. Le rendu reste dans le thread de l'interface.\n"
+    "- RENDER_PREFETCH = True : cache, plus le pre-rendu en tache de fond des\n"
+    "  frames avant et apres la courante. Le rendu doit etre pur et sans Qt.\n"
+    "- RENDER_PREFETCH_BEFORE / RENDER_PREFETCH_AFTER = N : fenetre propre du\n"
+    "  plugin (frames avant / apres), sans limite haute.\n"
+    "- RENDER_CACHE_MB = N : memoire maximale des rendus de ce plugin.\n"
+    "Sans elles, le plugin est rendu a chaque frame (il peut gerer son propre\n"
+    "cache).\n"
+    "\n"
+    "Les reglages ci-dessus ne s'appliquent qu'a ces plugins :\n"
+    "- Cache des rendus plugin : RENDER_CACHE ou RENDER_PREFETCH.\n"
+    "- Pre-rendu avant / apres : RENDER_PREFETCH seulement (0 a 50). Seule la\n"
+    "  fenetre autour de la frame courante est gardee : apres un saut, les\n"
+    "  rendus de l'ancienne position sont jetes.\n"
+    "- Fenetre et memoire : Selon le plugin (ses valeurs s'il les declare,\n"
+    "  sinon les reglages) ou Reglages FrameViewer (memes valeurs pour tous).\n"
+    "Un rendu en cache reste valide quand le contraste, la LUT ou les filtres\n"
+    "changent, sauf s'il lit l'image (api.displayed_frame) : il est alors refait.\n"
+    "Un calque overlay n'est garde que sur sa zone dessinee, et desactiver un\n"
+    "plugin vide ses rendus. Au-dela de la limite, les plus anciens sont jetes."
+)
+PLUGIN_CACHE_FOLD = "Details : selon le plugin (RENDER_CACHE / RENDER_PREFETCH)"
+FRAME_PREFETCH_FOLD = "Details"
+
+FRAME_PREFETCH_INFO = (
+    "Lit a l'avance les frames brutes suivantes (disque ou partage reseau).\n"
+    "Utile sur un reseau lent. Independant du pre-rendu des plugins ci-dessus."
+)
+
+
+def _fold_note(title, note):
+    """Grey explanation behind a "+ / -" button, folded at every launch.
+
+    The state is never saved on purpose: the settings stay short to read.
+    """
+    box = QtWidgets.QWidget()
+    lay = QtWidgets.QVBoxLayout(box)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(2)
+    btn = QtWidgets.QToolButton()
+    btn.setObjectName(f"{note.objectName()}_fold")
+    btn.setCheckable(True)
+    btn.setAutoRaise(True)
+    btn.setStyleSheet("color: #888; font-size: 11px;")
+    note.setVisible(False)
+
+    def show(on):
+        note.setVisible(on)
+        sign = "-  " if on else "+  "
+        set_ui_pair(btn, sign + title, sign + translate_text(title, "en"))
+
+    btn.toggled.connect(show)
+    show(False)
+    lay.addWidget(btn, 0, Qt.AlignLeft)
+    lay.addWidget(note)
+    return box
+
+
+class _PluginFrameReader:
+    """Second reader on the engine source, for prefetched plugin renders.
+
+    The worker never touches the engine reader: a video decoder has a single
+    position and concurrent seeks would break sequential playback.
+    """
+
+    def __init__(self, mw, source):
+        self._mw = mw
+        self.source = source
+        self._lock = threading.Lock()
+        self._reader = None
+        self._opened = False
+        self._closed = False
+
+    def get(self, idx):
+        with self._lock:
+            if self._closed:
+                return None
+            if not self._opened:
+                self._opened = True
+                self._reader = self._mw._reopen_source_like(self.source, quiet=True)
+            if self._reader is None:
+                return None
+            try:
+                return self._reader.get(idx)
+            except Exception:
+                return None
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            if self._reader is not None:
+                try:
+                    self._reader.close()
+                except Exception:
+                    pass
+                self._reader = None
+
+
+class _PluginRenderSnapshot:
+    """Display state frozen on the UI thread for one prefetch schedule.
+
+    ``process`` reproduces what ``_display`` does to a frame, per-frame
+    contrast window included, so a prefetched frame-mode render carries the
+    display signature the UI thread will compute when it shows that frame.
+    """
+
+    def __init__(self, mw, reader):
+        self._mw = mw
+        self._reader = reader
+        self.cur = mw.cur
+        self.base = mw._plugin_sig_base
+        self._memo = mw._plugin_frame_sigs
+        h, w = mw._raw.shape[:2]
+        self.image_size = (int(w), int(h))
+        self._window_mode = mw.hist.per_frame_mode()
+        self._lo, self._hi = float(mw.hist.lo), float(mw.hist.hi)
+        self._full_range = tuple(float(v) for v in mw.hist.full_range)
+        self._lut = mw.lut_combo.currentData()
+        self._cube_size = mw._cube_size
+        self._flags = mw._filter_flags()
+
+    def stale(self):
+        """True once the source or a display setting changed on the UI thread."""
+        mw = self._mw
+        return mw.source is not self._reader.source or mw._plugin_sig_base != self.base
+
+    def predicted_sig(self, idx):
+        """Signature computed earlier for frame ``idx``, or None."""
+        return self._memo.get((idx, self.base))
+
+    def read_raw(self, idx):
+        return self._reader.get(idx)
+
+    def _window(self, scaled):
+        lo, hi, rng = self._lo, self._hi, self._full_range
+        inten = to_intensity(scaled)
+        if self._window_mode == "Auto":
+            lo, hi = auto_window_sigma(inten)
+        elif self._window_mode in ("Min/Max", "Pleine plage"):
+            if self._window_mode == "Pleine plage" and np.issubdtype(scaled.dtype, np.integer):
+                info = np.iinfo(scaled.dtype)
+                lo, hi = float(info.min), float(info.max)
+            elif inten.size:
+                lo, hi = finite_range(inten)
+            # These modes also set the histogram domain (set_data_range).
+            dmin, dmax = float(lo), float(hi)
+            rng = (dmin, dmax if dmax > dmin else dmin + 1.0)
+        lo, hi = float(lo), float(hi)
+        if hi <= lo:
+            hi = lo + 1.0
+        return lo, hi, rng
+
+    def process(self, raw, idx):
+        """Return ``(processed frame, display signature)`` for frame ``idx``."""
+        scaled = self._mw._apply_fetch_scale(raw)
+        lo, hi, rng = self._window(scaled)
+        sig = (lo, hi) + rng + self.base
+        self._memo[(idx, self.base)] = sig
+        while len(self._memo) > 4096:
+            self._memo.pop(next(iter(self._memo)))
+        # A rotation change makes the snapshot stale, so the live value is fine.
+        rot = self._mw._apply_rotation(scaled)
+        try:
+            out = render_frame(rot, lo, hi, self._lut, None, self._cube_size, rng, self._flags)
+        except Exception:
+            out = rot
+        return out, sig
+
+
 class MainWindow(QtWidgets.QMainWindow):
+    # Emis a la fin d'une fermeture acceptee (mode fond : la fenetre est
+    # ensuite detruite et remplacee par une neuve).
+    closed = QtCore.Signal()
+    # Case "Garder FrameViewer en fond" cochee ou decochee.
+    background_mode_changed = QtCore.Signal(bool)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"FrameViewer {__version__}")
@@ -190,6 +376,15 @@ class MainWindow(QtWidgets.QMainWindow):
         # --- prefetch ---
         self._prefetch_n = 0
         self._prefetch_cache = {}
+        # plugin renders: prefetch depth, ROI policy, last layers (for the ROI)
+        self._plugin_prefetch_n = 4  # frames after the current one
+        self._plugin_prefetch_before = 4
+        self._plugin_roi_mode = "plugin"
+        self._plugin_layers = None
+        self._plugin_reader = None
+        self._plugin_sig_base = None
+        self._plugin_display_sig = None
+        self._plugin_frame_sigs = {}
         # threads arretes mais pas encore termines : gardes en vie jusqu'a leur
         # fin (un QThread detruit en cours d'execution fait planter Qt).
         self._prefetch_retired = set()
@@ -226,6 +421,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.slider.valueChanged.connect(self._slider_changed)
         # champ de saisie directe du numero de frame (pave numerique + Entree)
         self.frame_spin = QtWidgets.QSpinBox()
+        # Saisie directe seule : les boutons - / + du style de l'appli mangent la place
+        # du numero et un pas de 1 se fait deja avec < et >.
+        self.frame_spin.setProperty(NO_STEP_BUTTONS, True)
+        self.frame_spin.setMinimumWidth(72)
         self.frame_spin.setRange(0, 0)
         self.frame_spin.setFocusPolicy(Qt.ClickFocus)
         self.frame_spin.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
@@ -234,7 +433,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.frame_spin.setToolTip("Tape un numero de frame puis Entree")
         self.frame_spin.editingFinished.connect(self._frame_spin_done)
         self.frame_label = QtWidgets.QLabel("-")
-        self.frame_label.setMinimumWidth(190)
+        self.frame_label.setMinimumWidth(230)
         self.frame_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
         # --- boutons lecture ---
@@ -296,9 +495,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.roi_export_btn = self._btn(" ROI", self._toggle_roi_export, checkable=True)
         self.roi_export_btn.setIcon(icons.icon("roi", color="#3fd07a"))
         self.roi_export_btn.setToolTip(
-            "Rogner l'export sur une sous-zone.\n"
-            "Activer puis tracer un rectangle vert dans la vue :\n"
-            "seule cette zone est exportée (clip IN→OUT et morceaux)."
+            "Zone exportée par défaut : la ROI.\n"
+            "Activer puis tracer un rectangle vert dans la vue : Convertir,\n"
+            "Extraire et les morceaux proposent alors cette ROI, et la capture\n"
+            "d'image n'enregistre qu'elle. Modifiable dans chaque dialogue."
         )
         # --- splitting : morceaux multiples ---
         self.seg_add_btn = self._btn(" Ajouter morceau", self._add_segment)
@@ -476,6 +676,16 @@ class MainWindow(QtWidgets.QMainWindow):
         # propre overlay depuis ses fichiers (cf. _satellite_overlay), voir
         # docs/plugins.md. Le survol/clic interactif reste sur la vue active.
         self._plugin_menu_actions = []  # [(label, callback)], rempli par PluginAPI.add_menu_action
+        # docks construits par build_panel. _plugin_docks garde le premier
+        # ({plugin_id: QDockWidget}, utilise par le tutoriel), _plugin_dock_sets
+        # tous ceux du plugin (un build_panel peut en ouvrir plusieurs : gauche,
+        # haut, bas...). Fermes au dechargement du plugin (reload, desactivation),
+        # voir _discard_plugin_dock : leurs widgets appellent l'ancienne instance.
+        self._plugin_docks = {}
+        self._plugin_dock_sets = {}
+        self._plugin_last_dock = None
+        # liste remplie par api.add_dock pendant un build_panel, None sinon.
+        self._plugin_docks_building = None
         # modele plugin v2 : etat par plugin_id (entrees, contrats de fichiers,
         # cases par element), restaure depuis QSettings (voir docs/plugins.md).
         self._plugin_state = self._load_plugin_state()
@@ -1253,7 +1463,7 @@ class MainWindow(QtWidgets.QMainWindow):
             )
 
     # ----- mode temporel (i-N | i, même flux) -----
-    def _reopen_source_like(self, src):
+    def _reopen_source_like(self, src, quiet=False):
         """Reconstruit un objet source INDÉPENDANT sur le même flux que `src`
         (2e lecteur, curseur propre) -- jamais le même objet que le moteur, pour
         éviter les conflits de position décrits dans core/sources.py. None si le
@@ -1281,7 +1491,8 @@ class MainWindow(QtWidgets.QMainWindow):
                     directory=getattr(src, "_dir", None),
                 )
         except Exception as ex:
-            self.statusBar().showMessage(f"Temporel : réouverture impossible ({ex})", 4000)
+            if not quiet:  # quiet: called off the UI thread
+                self.statusBar().showMessage(f"Temporel : réouverture impossible ({ex})", 4000)
         return None
 
     def _ensure_temporal_source(self):
@@ -1995,7 +2206,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.source = fsrc
         self._rotation = 0
         try:
-            dlg = ClipExtractDialog(self, s, e)
+            # la ROI est tracee dans le repere de la vue, pas dans celui de la fusion
+            dlg = ClipExtractDialog(self, s, e, zone="full")
         finally:
             self.source = saved_src
             self._raw = saved_raw
@@ -2328,7 +2540,7 @@ class MainWindow(QtWidgets.QMainWindow):
         extl.addLayout(row_seg)
         self.seg_list = QtWidgets.QListWidget()
         self.seg_list.setObjectName("segments_list")
-        self.seg_list.setMaximumHeight(96)
+        self.seg_list.setMaximumHeight(56)
         self.seg_list.setToolTip("Morceaux définis (surlignés en vert sur la timeline).")
         extl.addWidget(self.seg_list)
         row_seg2 = QtWidgets.QHBoxLayout()
@@ -2398,6 +2610,33 @@ class MainWindow(QtWidgets.QMainWindow):
         self.info_bar_chk.setChecked(True)
         self.info_bar_chk.toggled.connect(self._on_info_bar_toggled)
         dl.addWidget(self.info_bar_chk)
+        self.interp_chk = QtWidgets.QCheckBox("Interpolation")
+        self.interp_chk.setObjectName("interpolation_check")
+        self.interp_chk.setToolTip(
+            "Lisse les pixels au zoom (interpolation bilineaire).\n"
+            "Decoche : pixels carres nets, couleur brute de chaque pixel."
+        )
+        self.interp_chk.setChecked(False)
+        self.interp_chk.toggled.connect(self._on_interpolation_toggled)
+        dl.addWidget(self.interp_chk)
+        self.background_chk = QtWidgets.QCheckBox(
+            "Garder FrameViewer en fond a la fermeture (zone de la barre des taches)"
+        )
+        self.background_chk.setObjectName("background_mode_check")
+        self.background_chk.setToolTip(
+            "Fermer la fenetre vide tout (source, caches, plugins) mais laisse\n"
+            "FrameViewer endormi pres de l'horloge : la reouverture est immediate.\n"
+            "Quitter pour de bon : clic droit sur l'icone > Quitter FrameViewer."
+        )
+        self.background_chk.setChecked(True)
+        self.background_chk.toggled.connect(self.background_mode_changed)
+        dl.addWidget(self.background_chk)
+        self.autostart_chk = QtWidgets.QCheckBox(
+            "Lancer FrameViewer au demarrage de Windows (en fond)"
+        )
+        self.autostart_chk.setObjectName("autostart_check")
+        self._init_autostart_check()
+        dl.addWidget(self.autostart_chk)
         row_theme = QtWidgets.QHBoxLayout()
         row_theme.addWidget(QtWidgets.QLabel("Thème :"))
         self.theme_combo = QtWidgets.QComboBox()
@@ -2428,7 +2667,106 @@ class MainWindow(QtWidgets.QMainWindow):
         # (Le format de capture et ses options sont désormais dans le popup de
         #  l'appareil photo, cf. _capture_frame — on gagne de la place ici.)
 
-        # --- Section : Prefetch ---
+        # --- Section : rendus des plugins ---
+        grp_prend = QtWidgets.QGroupBox("Rendu des plugins")
+        prl = QtWidgets.QVBoxLayout(grp_prend)
+        prl.setSpacing(6)
+        self._plugin_cache_chk = QtWidgets.QCheckBox("Cache des rendus plugin")
+        self._plugin_cache_chk.setChecked(True)
+        self._plugin_cache_chk.setToolTip(
+            "Garde en memoire les rendus des plugins qui le declarent\n"
+            "(RENDER_CACHE / RENDER_PREFETCH). Decocher pour forcer un rendu a chaque frame."
+        )
+        self._plugin_cache_chk.toggled.connect(self._on_plugin_cache_toggled)
+        prl.addWidget(self._plugin_cache_chk)
+        row_ppf = QtWidgets.QHBoxLayout()
+        row_ppf.addWidget(QtWidgets.QLabel("Pre-rendu avant :"))
+        self._plugin_prefetch_before_spin = QtWidgets.QSpinBox()
+        self._plugin_prefetch_before_spin.setObjectName("plugin_prefetch_before_spin")
+        self._plugin_prefetch_before_spin.setRange(0, 50)
+        self._plugin_prefetch_before_spin.setValue(self._plugin_prefetch_before)
+        self._plugin_prefetch_before_spin.setFocusPolicy(Qt.StrongFocus)
+        self._plugin_prefetch_before_spin.setToolTip(
+            "Frames rendues en tache de fond AVANT la frame courante,\n"
+            "pour les plugins qui declarent RENDER_PREFETCH. 0 = aucune."
+        )
+        self._plugin_prefetch_before_spin.valueChanged.connect(
+            self._on_plugin_prefetch_before_changed
+        )
+        row_ppf.addWidget(self._plugin_prefetch_before_spin)
+        row_ppf.addWidget(QtWidgets.QLabel("apres :"))
+        self._plugin_prefetch_spin = QtWidgets.QSpinBox()
+        self._plugin_prefetch_spin.setRange(0, 50)
+        self._plugin_prefetch_spin.setValue(self._plugin_prefetch_n)
+        self._plugin_prefetch_spin.setFocusPolicy(Qt.StrongFocus)
+        self._plugin_prefetch_spin.setToolTip(
+            "Frames rendues en tache de fond APRES la frame courante,\n"
+            "pour les plugins qui declarent RENDER_PREFETCH. 0 = aucune."
+        )
+        self._plugin_prefetch_spin.valueChanged.connect(self._on_plugin_prefetch_changed)
+        row_ppf.addWidget(self._plugin_prefetch_spin)
+        row_ppf.addStretch(1)
+        prl.addLayout(row_ppf)
+        row_pol = QtWidgets.QHBoxLayout()
+        row_pol.addWidget(QtWidgets.QLabel("Fenetre et memoire :"))
+        self._plugin_policy_combo = QtWidgets.QComboBox()
+        self._plugin_policy_combo.setObjectName("plugin_policy_combo")
+        self._plugin_policy_combo.addItem("Selon le plugin", "plugin")
+        self._plugin_policy_combo.addItem("Reglages FrameViewer", "app")
+        self._plugin_policy_combo.setToolTip(
+            "Selon le plugin : RENDER_PREFETCH_BEFORE / _AFTER et RENDER_CACHE_MB\n"
+            "de chaque plugin, s'il les declare ; sinon les reglages ci-dessus.\n"
+            "Reglages FrameViewer : avant / apres ci-dessus pour tous les plugins,\n"
+            "et seule la limite commune du cache."
+        )
+        self._plugin_policy_combo.currentIndexChanged.connect(self._on_plugin_policy_changed)
+        row_pol.addWidget(self._plugin_policy_combo)
+        row_pol.addStretch(1)
+        prl.addLayout(row_pol)
+        row_proi = QtWidgets.QHBoxLayout()
+        row_proi.addWidget(QtWidgets.QLabel("Dessins plugin dans la ROI :"))
+        self._plugin_roi_combo = QtWidgets.QComboBox()
+        self._plugin_roi_combo.addItem("Selon le plugin", "plugin")
+        self._plugin_roi_combo.addItem("Toujours", "on")
+        self._plugin_roi_combo.addItem("Jamais", "off")
+        self._plugin_roi_combo.setToolTip(
+            "Selon le plugin : attribut OVERLAY_IN_ROI de chaque plugin.\n"
+            "Toujours / Jamais : force l'affichage pour tous les plugins."
+        )
+        self._plugin_roi_combo.currentIndexChanged.connect(self._on_plugin_roi_mode_changed)
+        row_proi.addWidget(self._plugin_roi_combo)
+        row_proi.addStretch(1)
+        prl.addLayout(row_proi)
+        self._mem_bar = QtWidgets.QProgressBar()
+        self._mem_bar.setObjectName("plugin_cache_memory_bar")
+        self._mem_bar.setTextVisible(True)
+        self._mem_bar.setToolTip(
+            "Memoire occupee par le cache des rendus plugin sur sa limite.\n"
+            "Vert < 60 %, orange < 85 %, rouge au-dela : les rendus les plus\n"
+            "anciens sont alors jetes pour rester sous la limite."
+        )
+        # Fixed width: the bar no longer follows the widest line of the panel
+        # and never spills past its right edge.
+        self._mem_bar.setFixedWidth(220)
+        prl.addWidget(self._mem_bar, 0, Qt.AlignLeft)
+        self._mem_lbl = QtWidgets.QLabel("")
+        self._mem_lbl.setObjectName("process_memory_label")
+        self._mem_lbl.setWordWrap(True)
+        self._mem_lbl.setStyleSheet("color: #888; font-size: 11px;")
+        prl.addWidget(self._mem_lbl)
+        prend_info = QtWidgets.QLabel(PLUGIN_CACHE_INFO)
+        prend_info.setObjectName("plugin_cache_info")
+        prend_info.setWordWrap(True)
+        prend_info.setStyleSheet("color: #888; font-size: 11px;")
+        prl.addWidget(_fold_note(PLUGIN_CACHE_FOLD, prend_info))
+        # Rafraichi chaque seconde, seulement quand l'onglet est visible.
+        self._mem_timer = QtCore.QTimer(self)
+        self._mem_timer.setInterval(1000)
+        self._mem_timer.timeout.connect(self._refresh_memory_gauge)
+        self._mem_timer.start()
+        pv.addWidget(grp_prend)
+
+        # --- Section : Prefetch (en dernier : reglage reseau, rarement touche) ---
         grp_pref = QtWidgets.QGroupBox("Préchargement  (séquences images / SPECIALIZED)")
         grp_pref.setToolTip(
             "Charge N frames en avance dans un thread de fond.\n"
@@ -2455,6 +2793,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._prefetch_lbl.setStyleSheet("color: #888; font-size: 11px;")
         pl.addWidget(self._prefetch_lbl)
         self._update_prefetch_info(0)
+        pref_info = QtWidgets.QLabel(FRAME_PREFETCH_INFO)
+        pref_info.setObjectName("frame_prefetch_info")
+        pref_info.setWordWrap(True)
+        pref_info.setStyleSheet("color: #888; font-size: 11px;")
+        pl.addWidget(_fold_note(FRAME_PREFETCH_FOLD, pref_info))
         pv.addWidget(grp_pref)
 
         pv.addStretch(1)
@@ -2715,11 +3058,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 "Astuce : activer la boucle (\u21ba) pour pr\xe9visualiser la zone.",
             )
             return
-        self._show_export_dialog(ClipExtractDialog(self, s, e, crop_rect=self._current_crop_rect()))
+        self._show_export_dialog(ClipExtractDialog(self, s, e))
 
     # ──── ROI d'export (crop vert) ───────────────────────────────
     def _current_crop_rect(self):
-        """ROI de crop a appliquer a l'export, ou None."""
+        """ROI a appliquer a la capture d'image (bouton vert actif), ou None.
+        Les dialogues d'export ne s'en servent que comme zone par defaut."""
         if self._export_use_roi and self._roi is not None:
             return tuple(int(v) for v in self._roi)
         return None
@@ -2791,9 +3135,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 "Ajoute d'abord au moins un morceau (IN→OUT puis « Ajouter morceau »).",
             )
             return
-        self._show_export_dialog(
-            SplitExtractDialog(self, self._segments, self._current_crop_rect())
-        )
+        self._show_export_dialog(SplitExtractDialog(self, self._segments))
 
     # ──── reticule ───────────────────────────────────────────────
     def _on_crosshair_changed(self, on):
@@ -3196,8 +3538,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 (
                     "ROI — sélection / mesures",
                     "Zoom du crop + histogramme + statistiques (min/max/moyenne/σ/"
-                    "médiane). Bouton <b>Convertir…</b> : exporte le crop fixe ou suivi sur toute la "
-                    "séquence dans les formats actifs, avec padding réglable et heatmap d'histogrammes en option.",
+                    "médiane). Bouton <b>Convertir…</b> : ouvre Convertir (toute la séquence) "
+                    "avec la zone exportée réglée sur cette ROI, fixe ou suivie.",
                 ),
                 (
                     "FFT 2D",
@@ -3362,8 +3704,85 @@ labels/frame_05000.txt
                     "Même export, sur toute la séquence de cette source.",
                 ),
                 (
+                    "Zone exportée",
+                    "Image entière, ROI fixe ou ROI suivie (boîte .ver), avec marge et heatmap "
+                    "des histogrammes ; le bouton vert ROI la prérègle. Les boîtes exportées "
+                    "sont recalées, rognées ou retirées selon la zone.",
+                ),
+                (
                     "Capture",
                     "Capture la frame courante en PNG (avec ou sans calques, au choix).",
+                ),
+                (
+                    "Cadence MP4",
+                    "Ne change que la vitesse de lecture : toutes les frames sont écrites, "
+                    "une fois chacune, à leur taille d'origine.",
+                ),
+                (
+                    "Élaguer (1 frame sur N)",
+                    "Garde les frames 0, N, 2N... de la plage ; calques et annotations "
+                    "exportés suivent la même numérotation.",
+                ),
+                (
+                    "Extraire morceaux",
+                    "Chaque morceau sort à part (dossier d'images, ou MP4 avec sa propre "
+                    "cadence, réglée dans la liste des morceaux).",
+                ),
+                (
+                    "Concaténer",
+                    "Une seule sortie : images numérotées en continu, ou un MP4 qui "
+                    "enchaîne les morceaux chacun à sa cadence (horodatage variable, ffmpeg).",
+                ),
+            ],
+            "",
+        )
+
+        html += sec(
+            "Affichage, réseau et plugins",
+            "#9ad0ff",
+            [
+                (
+                    "Paramètres > Affichage > Interpolation",
+                    "Décoché (défaut) : pixels carrés nets au zoom. Coché : lissage bilinéaire.",
+                ),
+                (
+                    "Source sur le réseau",
+                    "Si le partage est coupé, la vue l'indique en rouge et la lecture "
+                    "reprend seule quand il revient (nouvel essai chaque seconde).",
+                ),
+                (
+                    "Paramètres > Rendu des plugins",
+                    "Cache des rendus, pré-rendu autour de la frame, et dessins des "
+                    "plugins dans la vue ROI (selon le plugin, toujours ou jamais).",
+                ),
+                (
+                    "Jauge memoire",
+                    "Sous les dessins dans la ROI : cache des rendus plugin sur sa limite "
+                    "(vert, orange, rouge) et memoire totale de FrameViewer. Seuls les "
+                    "plugins RENDER_CACHE / RENDER_PREFETCH = True l'utilisent.",
+                ),
+                (
+                    "+ Details",
+                    "Les explications grises des Parametres sont repliees a chaque "
+                    "lancement : cliquer sur + pour les lire.",
+                ),
+                (
+                    "- valeur +",
+                    "Chaque champ numerique a un bouton - et un bouton + ; rester "
+                    "appuye fait defiler la valeur.",
+                ),
+                (
+                    "Mode fond (zone de la barre des taches)",
+                    "Fermer la fenetre vide tout mais laisse FrameViewer endormi pres de "
+                    "l'horloge : la reouverture est immediate. Un double-clic sur l'exe "
+                    "ou un fichier reveille cette instance. Clic droit sur l'icone : "
+                    "nouvelle instance separee, ou Quitter FrameViewer.",
+                ),
+                (
+                    "Demarrage avec Windows",
+                    "Option de Parametres > Affichage (exe Windows) : FrameViewer demarre "
+                    "en fond a l'ouverture de session. Exe deplace : le relancer une fois "
+                    "depuis son nouvel endroit met l'entree a jour.",
                 ),
             ],
             "",
@@ -4104,8 +4523,15 @@ labels/frame_05000.txt
         reglages propres a une vue (reticule, IN/OUT...) n'en font pas partie."""
         return (
             ("info_bar", self.info_bar_chk),
+            ("interpolation", self.interp_chk),
+            ("background_mode", self.background_chk),
             ("theme", self.theme_combo),
             ("prefetch", self.prefetch_spin),
+            ("plugin_render_cache", self._plugin_cache_chk),
+            ("plugin_prefetch", self._plugin_prefetch_spin),
+            ("plugin_prefetch_before", self._plugin_prefetch_before_spin),
+            ("plugin_render_policy", self._plugin_policy_combo),
+            ("plugin_overlay_roi", self._plugin_roi_combo),
             ("fetch_resolution", self.fetch_res_combo),
             ("lut", self.lut_hist_combo),
             ("filter_edges", self.flt_edges_chk),
@@ -4781,9 +5207,173 @@ labels/frame_05000.txt
         self._open_folder(user_config_dir())
 
     def _reload_plugins_from_settings(self):
+        """Bouton Actualiser : recharge TOUS les plugins et relit les dossiers
+        (nouveaux plugins ajoutes, dossiers supprimes retires). Les panneaux
+        (docks) ouverts sont reconstruits avec le nouveau code."""
+        reopen = self._open_plugin_dock_ids()
         self._plugin_loader.reload_all()
+        self._reopen_plugin_docks(reopen)
         self._refresh_plugins_settings()
         self._repaint_views()
+
+    def _reload_plugin(self, pid):
+        """Recharge UN plugin (hot reload) : on_unload, code relu sur disque,
+        on_load, puis son panneau rouvert s'il etait ouvert. L'etat actif est
+        garde. Renvoie le LoadedPlugin, ou None si le reload est impossible."""
+        reopen = [p for p in self._open_plugin_dock_ids() if p == pid]
+        lp = self._plugin_loader.reload_plugin(pid)
+        self._reopen_plugin_docks(reopen)
+        self._after_plugins_changed()
+        return lp
+
+    def _set_plugin_active(self, pid, on):
+        """Case Actif d'une carte. Activer un plugin inactif le recharge
+        entierement depuis le disque (code + on_load) : on part toujours du
+        code enregistre. Desactiver ferme son panneau. Chaque cas est ecrit
+        dans la console. La carte est mise a jour sur place (une activation
+        qui echoue redevient inactive), sans reconstruire la liste."""
+        loader = self._plugin_loader
+        lp = loader.find(pid)
+        was_active = lp is not None and lp.enabled
+        if on and not was_active:
+            loader.set_enabled(pid, True)
+            loader.log(f"[{pid}] activation : rechargement complet du plugin.")
+            lp = loader.reload_plugin(pid)
+            if lp is None or lp.instance is None:
+                loader.set_enabled(pid, False)
+                loader.log(
+                    f"[{pid}] activation annulee : le plugin ne se charge pas (erreur ci-dessus).",
+                    level="error",
+                )
+            else:
+                loader.log(f"[{pid}] actif.", level="ok")
+        elif not on and was_active:
+            loader.set_enabled(pid, False)
+            self._discard_plugin_dock(pid)
+            loader.log(f"[{pid}] desactive.")
+        self._save_enabled_plugin_ids()
+        panel = getattr(self, "_plugins_panel", None)
+        if panel is not None:
+            panel.sync_card(pid)
+        self._repaint_views()
+
+    # ---- panneaux (docks) des plugins ----
+    def _plugin_dock(self, pid):
+        """Premier dock vivant du plugin, ou None (jamais cree, ferme, detruit)."""
+        docks = self._plugin_dock_list(pid)
+        return docks[0] if docks else None
+
+    def _plugin_dock_list(self, pid):
+        """Tous les docks vivants ouverts par le build_panel du plugin."""
+        alive = []
+        for dock in self._plugin_dock_sets.get(pid, []):
+            try:
+                dock.objectName()  # leve RuntimeError si l'objet C++ est detruit
+            except RuntimeError:
+                continue
+            alive.append(dock)
+        if alive:
+            self._plugin_dock_sets[pid] = alive
+            self._plugin_docks[pid] = alive[0]
+        else:
+            self._plugin_dock_sets.pop(pid, None)
+            self._plugin_docks.pop(pid, None)
+        return alive
+
+    def _open_plugin_dock_ids(self):
+        return [pid for pid in list(self._plugin_dock_sets) if self._plugin_dock_visible(pid)]
+
+    def _plugin_dock_visible(self, pid):
+        return any(dock.isVisible() for dock in self._plugin_dock_list(pid))
+
+    def _reopen_plugin_docks(self, pids):
+        for pid in pids:
+            lp = self._plugin_loader.find(pid)
+            if lp is not None and lp.enabled and self._open_plugin_dock(pid) is not None:
+                self._plugin_loader.log(f"[{pid}] panneau (dock) rouvert avec le nouveau code.")
+
+    def _toggle_plugin_dock(self, pid):
+        """Bouton Ouvrir / Fermer le panneau d'une carte : agit sur tous les
+        docks du plugin ensemble."""
+        docks = self._plugin_dock_list(pid)
+        if docks:
+            show = not any(dock.isVisible() for dock in docks)
+            for dock in docks:
+                if show:
+                    dock.show()
+                    dock.raise_()
+                else:
+                    dock.hide()
+            return
+        self._open_plugin_dock(pid)
+
+    def _open_plugin_dock(self, pid):
+        """Appelle build_panel du plugin et enregistre chaque dock cree par
+        api.add_dock. Chaque raison de ne rien ouvrir est ecrite dans la
+        console. Renvoie le premier dock, ou None."""
+        loader = self._plugin_loader
+        lp = loader.find(pid)
+        if lp is None or lp.instance is None:
+            loader.log(
+                f"[{pid}] panneau indisponible : le plugin n'est pas charge "
+                "(voir son erreur de chargement).",
+                level="error",
+            )
+            return None
+        if not lp.enabled:
+            loader.log(
+                f"[{pid}] panneau non ouvert : le plugin est inactif. Coche Actif d'abord.",
+                level="warn",
+            )
+            return None
+        self._plugin_docks_building = []
+        try:
+            loader.build_panel(lp)  # une exception y est journalisee et desactive le plugin
+        finally:
+            docks, self._plugin_docks_building = self._plugin_docks_building, None
+        if not docks:
+            if lp.enabled:
+                loader.log(
+                    f"[{pid}] build_panel n'a pas appele api.add_dock : aucun panneau a afficher.",
+                    level="warn",
+                )
+            return None
+        self._plugin_dock_sets[pid] = docks
+        self._plugin_docks[pid] = docks[0]
+        for dock in docks:
+            # la croix d'un dock change aussi le libelle du bouton de la carte.
+            dock.visibilityChanged.connect(lambda _visible: self._plugin_dock_buttons_changed())
+        if len(docks) == 1:
+            loader.log(f"[{pid}] panneau (dock) construit.")
+        else:
+            loader.log(f"[{pid}] {len(docks)} panneaux (docks) construits.")
+        self._plugin_dock_buttons_changed()
+        return docks[0]
+
+    def _discard_plugin_dock(self, pid):
+        """Ferme et detruit les docks du plugin. Appele par le loader quand le
+        plugin est decharge : ces docks pilotent l'ancienne instance."""
+        docks = self._plugin_dock_list(pid)
+        self._plugin_dock_sets.pop(pid, None)
+        self._plugin_docks.pop(pid, None)
+        if not docks:
+            return
+        for dock in docks:
+            if self._plugin_last_dock is dock:
+                self._plugin_last_dock = None
+            try:
+                self.removeDockWidget(dock)
+                dock.deleteLater()
+            except RuntimeError:
+                continue
+        what = "panneau (dock) ferme" if len(docks) == 1 else f"{len(docks)} panneaux fermes"
+        self._plugin_loader.log(f"[{pid}] {what} avec l'ancienne instance.")
+        self._plugin_dock_buttons_changed()
+
+    def _plugin_dock_buttons_changed(self):
+        panel = getattr(self, "_plugins_panel", None)
+        if panel is not None:
+            panel.update_dock_buttons()
 
     def _open_plugin_console(self):
         """Ouvre (ou ramene au premier plan) la console plugins : journal des
@@ -4939,6 +5529,129 @@ labels/frame_05000.txt
         if loader is None:
             return []
         return loader.collect_overlays(frame_idx)
+
+    def _plugin_render_context(self):
+        """Part of every plugin render cache key: source and rotation."""
+        return (id(self.source), self._rotation)
+
+    def _update_plugin_display_sig(self):
+        """Display settings a frame-mode render depends on (see _display)."""
+        flags = tuple(sorted(self._filter_flags().items()))
+        self._plugin_sig_base = (
+            repr(self.lut_combo.currentData()),
+            self._cube_size,
+            flags,
+            self._rotation,
+            self._fetch_scale,
+            self.hist.per_frame_mode(),
+            self._temp_sub_on,
+        )
+        rng = tuple(float(v) for v in self.hist.full_range)
+        self._plugin_display_sig = (
+            (float(self.hist.lo), float(self.hist.hi)) + rng + self._plugin_sig_base
+        )
+
+    def _plugin_in_roi(self, lp):
+        """ROI policy: the plugin's OVERLAY_IN_ROI unless the setting forces it."""
+        if lp is None:
+            return False
+        if self._plugin_roi_mode in ("on", "off"):
+            return self._plugin_roi_mode == "on"
+        return bool(getattr(lp.instance, "OVERLAY_IN_ROI", False))
+
+    def _schedule_plugin_prefetch(self, frame_size, overlay_size):
+        loader = self._plugin_loader
+        n = self._plugin_prefetch_n
+        # temporal subtraction reads a second frame per render: not reproduced.
+        # With zero on both sides, a plugin may still declare its own window.
+        no_window = (
+            n <= 0 and self._plugin_prefetch_before <= 0 and loader.render_policy != "plugin"
+        )
+        if no_window or self._temp_sub_on or self.source is None:
+            loader.cancel_prefetch()
+            return
+        if self._plugin_reader is None or self._plugin_reader.source is not self.source:
+            if self._plugin_reader is not None:
+                self._plugin_reader.close()
+            self._plugin_reader = _PluginFrameReader(self, self.source)
+        snapshot = _PluginRenderSnapshot(self, self._plugin_reader)
+        loader.prefetch_renders(
+            self.cur,
+            self.source.count,
+            n,
+            {"frame": frame_size, "overlay": overlay_size},
+            snapshot,
+            before=self._plugin_prefetch_before,
+        )
+
+    def _reset_plugin_renders(self):
+        """Source closed or replaced: no render of it may survive."""
+        loader = getattr(self, "_plugin_loader", None)
+        if loader is not None:
+            loader.cancel_prefetch()
+            loader.invalidate_render()
+        if self._plugin_reader is not None:
+            self._plugin_reader.close()
+            self._plugin_reader = None
+        self._plugin_frame_sigs.clear()
+        self._plugin_layers = None
+
+    def _refresh_memory_gauge(self, force=False):
+        """Jauge du cache des rendus plugin + memoire totale du processus."""
+        bar = getattr(self, "_mem_bar", None)
+        loader = getattr(self, "_plugin_loader", None)
+        if bar is None or loader is None or not (force or bar.isVisible()):
+            return
+        mo = 1024 * 1024
+        cache = loader.render_cache
+        used, limit = cache.used_bytes / mo, max(1.0, cache.max_bytes / mo)
+        bar.setRange(0, int(round(limit)))
+        bar.setValue(int(round(min(used, limit))))
+        bar.setFormat(f"{used:.0f} / {limit:.0f} Mo")
+        ratio = used / limit
+        color = "#3fae5a" if ratio < 0.6 else "#e0a020" if ratio < 0.85 else "#d9453b"
+        if bar.property("_zone_color") != color:
+            bar.setProperty("_zone_color", color)
+            # Whole bar styled: with only ::chunk, Qt falls back to a basic
+            # look whose 1 px chunk at 0 crossed the "0 / 768 Mo" text.
+            bar.setStyleSheet(
+                "QProgressBar { border: 1px solid rgba(128, 128, 128, 120); border-radius: 3px;"
+                " background: rgba(128, 128, 128, 40); text-align: center;"
+                " min-height: 16px; max-height: 16px; }"
+                f" QProgressBar::chunk {{ background: {color}; border-radius: 2px; }}"
+            )
+        frames = sum(int(getattr(f, "nbytes", 0)) for f in self._prefetch_cache.values()) / mo
+        total = process_rss_bytes() / mo
+        set_ui_pair(
+            self._mem_lbl,
+            f"Memoire totale FrameViewer : {total:.0f} Mo (frames prechargees : {frames:.0f} Mo)",
+            f"FrameViewer total memory: {total:.0f} MB (preloaded frames: {frames:.0f} MB)",
+        )
+
+    def _on_plugin_cache_toggled(self, on):
+        self._plugin_loader.render_cache_enabled = bool(on)
+        self._plugin_loader.invalidate_render()
+        self._plugin_prefetch_spin.setEnabled(bool(on))
+        self._plugin_prefetch_before_spin.setEnabled(bool(on))
+        self._repaint_views()
+
+    def _on_plugin_prefetch_changed(self, n):
+        self._plugin_prefetch_n = int(n)
+        if n <= 0:
+            self._plugin_loader.cancel_prefetch()
+
+    def _on_plugin_prefetch_before_changed(self, n):
+        self._plugin_prefetch_before = int(n)
+
+    def _on_plugin_policy_changed(self, _=None):
+        self._plugin_loader.render_policy = self._plugin_policy_combo.currentData() or "plugin"
+        # The plugin's own limits (or their absence) change what may stay.
+        self._plugin_loader.invalidate_render()
+        self._repaint_views()
+
+    def _on_plugin_roi_mode_changed(self, _=None):
+        self._plugin_roi_mode = self._plugin_roi_combo.currentData() or "plugin"
+        self._repaint_views()
 
     def _plugin_patches_for(self, frame_idx, size):
         """Vignettes (ndarray BGR) produites par les plugins actifs pour
@@ -5292,6 +6005,7 @@ labels/frame_05000.txt
         # le prefetch lit l'ancienne source : l'arreter AVANT de la fermer
         self._stop_prefetch()
         self._prefetch_cache.clear()
+        self._reset_plugin_renders()
         if self.source:
             self._add_to_history(self.source)
             self.source.close()
@@ -5523,6 +6237,7 @@ labels/frame_05000.txt
         else:
             frame = self.source.get(idx)
             self._sync_count_widgets()
+            self._check_source_access(idx, frame)
             if frame is None:
                 return
             self._update_primary_info(idx, frame)
@@ -5536,11 +6251,45 @@ labels/frame_05000.txt
         if self._audio_player is not None:
             fps_src = getattr(self.source, "fps", self.fps_spin.value() or 25.0)
             self._audio_player.setPosition(int(idx * 1000.0 / max(fps_src, 0.001)))
+        self._plugin_loader.dispatch_frame_changed(idx)
 
     def _update_primary_info(self, idx, frame, scale=1.0):
         """Ligne d'infos sous la vue moteur (fichier, taille, type, fps...)."""
         if BaseViewFrame.info_bar_enabled and hasattr(self, "_primary_frame"):
             self._primary_frame.set_frame_info(frame_info(self.source, idx, frame, scale))
+
+    def _check_source_access(self, idx, frame):
+        """Source sur un partage reseau coupe : la derniere frame reste
+        affichee, la vue passe en alerte rouge et le watcher la sonde en fond
+        a 1 Hz ; au retour la frame demandee en dernier est relue."""
+        offline = frame is None and bool(getattr(self.source, "unavailable", False))
+        if hasattr(self, "_primary_frame"):
+            self._primary_frame.set_source_offline(offline)
+        if not offline:
+            return
+        self._source_retry_idx = idx
+        watcher = source_watcher()
+        if not getattr(self, "_source_watch_connected", False):
+            watcher.lost.connect(self._on_source_lost)
+            watcher.restored.connect(self._on_source_restored)
+            self._source_watch_connected = True
+        watcher.watch(self.source)
+
+    def _on_source_lost(self, source):
+        self.status.showMessage("Connexion a la source coupee, attente du reseau...", 0)
+
+    def _on_source_restored(self, source):
+        if getattr(source, "unavailable", False):
+            return
+        self.status.showMessage("Connexion a la source retablie.", 4000)
+        if source is self.source:
+            idx = getattr(self, "_source_retry_idx", None)
+            self._source_retry_idx = None
+            self.show_index(self.cur if idx is None else idx)
+
+    def _on_interpolation_toggled(self, on):
+        set_smooth_scaling(on)
+        self.tools_panel.roi_panel._rescale_crop()
 
     def _on_info_bar_toggled(self, on):
         self._split_canvas.set_info_bar_enabled(on)
@@ -5624,6 +6373,19 @@ labels/frame_05000.txt
             else:
                 self.colorbar.set_range(self.hist.lo, self.hist.hi)
         out = self.process(raw_rot, self.cur)
+        self._update_plugin_display_sig()
+        # plugin en mode "frame" : son image remplace la frame traitee, avant
+        # le crop dynamique et les dessins de l'appli (boites, reticule...).
+        frame_lp = frame_img = None
+        full_size = (0, 0)
+        if out is not None:
+            full_size = (out.shape[1], out.shape[0])
+            frame_lp, frame_img = self._plugin_loader.collect_frame_layer(
+                self.cur, full_size, base=out, display_sig=self._plugin_display_sig
+            )
+            if frame_img is not None:
+                out = frame_img
+        crop_off = (0, 0)
         if self._dyn_crop and self._roi is not None:
             _x, _y, _w, _h = self._roi
             _Hf, _Wf = out.shape[:2]
@@ -5632,6 +6394,7 @@ labels/frame_05000.txt
             _cy2 = min(_Hf, _cy + int(_h))
             if _cx2 > _cx and _cy2 > _cy:
                 out = out[_cy:_cy2, _cx:_cx2]
+                crop_off = (_cx, _cy)
         if self._crosshair and out is not None:
             _ch, _cw = out.shape[:2]
             _col = (200, 200, 200) if out.ndim == 3 else 200
@@ -5656,9 +6419,21 @@ labels/frame_05000.txt
             # overlay "code" plein cadre (hook render_overlay) : compose dans
             # les pixels (suit le zoom, se propage au multivue/export). Pilote
             # par les cases par plugin/CSV/element, independant de overlay_chk.
-            ov = self._plugin_loader.collect_overlay_image(self.cur, (wp, hp))
+            layers = self._plugin_loader.collect_overlay_layers(
+                self.cur, (wp, hp), display_sig=self._plugin_display_sig
+            )
+            ov = self._plugin_loader.stack_layers([img for _lp, img in layers])
             if ov is not None:
                 out = alpha_over(out, ov)
+            # gardes pour la vue ROI (update_roi_panel), en coords du crop
+            self._plugin_layers = {
+                "frame": frame_img if self._plugin_in_roi(frame_lp) else None,
+                "overlay": self._plugin_loader.stack_layers(
+                    [img for lp, img in layers if self._plugin_in_roi(lp)]
+                ),
+                "offset": crop_off,
+            }
+            self._schedule_plugin_prefetch(full_size, (wp, hp))
         self._display_bgr = out.copy() if out is not None else None
         self.view.set_frame(out)
         self._split_canvas.signal_primary_render(self._display_bgr)
@@ -5719,8 +6494,17 @@ labels/frame_05000.txt
             self.tools_panel.roi_panel.clear()
             return
         inten_crop = inten[y:y2, x:x2]
-        disp = self.process(raw_rot, self.cur)
+        layers = self._plugin_layers or {}
+        frame = layers.get("frame")
+        ox, oy = layers.get("offset", (0, 0))
+        if frame is not None and frame.shape[:2] == (H, W):
+            disp = frame
+        else:
+            disp = self.process(raw_rot, self.cur)
         bgr_crop = disp[y:y2, x:x2] if disp is not None else None
+        ov = crop_layer(layers.get("overlay"), x - ox, y - oy, x2 - x, y2 - y)
+        if bgr_crop is not None and ov is not None:
+            bgr_crop = alpha_over(bgr_crop, ov)
         self.tools_panel.roi_panel.update_crop(bgr_crop, inten_crop)
 
     def refresh_frame(self):
@@ -5853,6 +6637,7 @@ labels/frame_05000.txt
         else:
             frame = self.source.get(nxt)
             self._sync_count_widgets()
+            self._check_source_access(nxt, frame)
             if frame is None:
                 # vraie fin trouvee avant le total annonce : on boucle si demande
                 if self.loop_btn.isChecked() and nxt >= self.source.count > 0:
@@ -5959,6 +6744,11 @@ labels/frame_05000.txt
         out = self.process(raw_rot, idx)
         if out is None:
             return None
+        _lp, plugin_frame = self._plugin_loader.collect_frame_layer(
+            idx, (out.shape[1], out.shape[0]), base=out
+        )
+        if plugin_frame is not None:
+            out = plugin_frame
         if out.ndim == 2:
             out = cv2.cvtColor(out, cv2.COLOR_GRAY2BGR)
         if self._annotations and self.overlay_chk.isChecked():
@@ -6234,6 +7024,8 @@ labels/frame_05000.txt
     def closeEvent(self, e):
         self._save_dock_layout()
         self._stop_prefetch()
+        self._plugin_loader.shutdown_prefetch()
+        self._reset_plugin_renders()
         for thread in list(self._prefetch_retired):
             thread.wait(2000)
         if self._annot_load_thread is not None:
@@ -6252,3 +7044,35 @@ labels/frame_05000.txt
         if self.source:
             self.source.close()
         super().closeEvent(e)
+        if e.isAccepted():
+            self.closed.emit()
+
+    # ----- mode fond et demarrage avec Windows (ui/background.py) -----
+    def background_enabled(self):
+        return self.background_chk.isChecked() and self.background_chk.isEnabled()
+
+    def _init_autostart_check(self):
+        from frameviewer.ui import background
+
+        chk = self.autostart_chk
+        if not background.autostart_supported():
+            chk.setEnabled(False)
+            chk.setToolTip("Disponible seulement avec l'exe Windows de FrameViewer.")
+            return
+        chk.setToolTip(
+            "Ajoute FrameViewer au demarrage de la session Windows (utilisateur\n"
+            "courant, sans droits admin) : il demarre directement en fond, sans\n"
+            "fenetre, pret a s'ouvrir tout de suite. Le chemin de l'exe est mis a\n"
+            "jour a chaque lancement : apres un deplacement, lancer une fois l'exe\n"
+            "depuis son nouvel endroit suffit."
+        )
+        # Exe deplace depuis l'activation : on repointe l'entree sur celui-ci.
+        background.refresh_autostart_path()
+        chk.setChecked(background.autostart_enabled())
+        chk.toggled.connect(self._on_autostart_toggled)
+
+    def _on_autostart_toggled(self, on):
+        from frameviewer.ui import background
+
+        if not background.set_autostart(on):
+            self.statusBar().showMessage("Demarrage avec Windows : reglage non enregistre", 4000)

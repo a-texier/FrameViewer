@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : tutoriel interactif pilote par les actions
 """Interactive, action-driven onboarding for FrameViewer."""
 
 from __future__ import annotations
@@ -760,7 +763,7 @@ class FrameViewerTutorial(QtCore.QObject):
             TutorialStep(
                 "Extraction",
                 "Liste et export des morceaux",
-                "La liste montre toutes les plages ajoutees. Extraire morceaux ouvre un export unique dans le format choisi et traite toutes les plages en une fois.",
+                "La liste montre toutes les plages ajoutees. Extraire morceaux les traite en une fois : chaque morceau sort a part (dossier d'images, ou MP4 avec sa propre cadence), ou bien Concatener les enchaine dans une seule sortie.",
                 lambda: w.extraction_group,
                 prepare=lambda: self._show_params_widget(w.extraction_group),
             ),

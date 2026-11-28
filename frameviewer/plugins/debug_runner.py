@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : execute et debogue un plugin hors de l'interface Qt
 """Run and debug a FrameViewer plugin outside the Qt interface.
 
 The runner accepts an exported frame or image, calls rendering hooks, and
@@ -443,7 +446,27 @@ def main(argv=None):
             print("render_patch EXCEPTION :")
             traceback.print_exc()
 
-    if cls.render_overlay is not FrameViewerPlugin.render_overlay:
+    frame_mode = getattr(inst, "RENDER_MODE", "overlay") == "frame"
+    if cls.render_overlay is not FrameViewerPlugin.render_overlay and frame_mode:
+        from frameviewer.plugins.loader import _as_bgr_frame
+
+        try:
+            res = inst.render_overlay(api, frame_idx, (w, h))
+            img = _as_bgr_frame(res, w, h)
+            if img is None:
+                print("render_overlay (mode frame) -> None (frame affichee telle quelle)")
+            else:
+                p_fr = os.path.join(out_dir, "frame.png")
+                cv2.imwrite(p_fr, img)
+                wrote.append(p_fr)
+                # The plugin frame replaces the base, as in the viewer.
+                full = img
+                drew = True
+                print(f"render_overlay (mode frame) -> shape={img.shape} dtype={img.dtype}")
+        except Exception:
+            print("render_overlay EXCEPTION :")
+            traceback.print_exc()
+    elif cls.render_overlay is not FrameViewerPlugin.render_overlay:
         try:
             ov = inst.render_overlay(api, frame_idx, (w, h))
             if ov is None:

@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : logo embarque et feuille de style sombre
 """Logo embarque (base64) et feuille de style Qt sombre de l'appli."""
 
 _APP_LOGO_B64 = (

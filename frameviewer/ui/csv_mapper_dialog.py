@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : dialogue d'association des colonnes d'un CSV
 """CsvColumnMapperDialog : associe des roles semantiques (ex. "frame_id",
 "x1"...) aux colonnes REELLES d'un CSV dont les noms varient d'un fichier a
 l'autre. Outil generique, reutilisable par n'importe quel plugin via

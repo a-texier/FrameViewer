@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : normalisation du manifest.json des plugins et de leurs entrees
 """Normalize the version-two plugin manifest and its input contract.
 
 Each input name is a valid Python identifier. Before rendering, the loader

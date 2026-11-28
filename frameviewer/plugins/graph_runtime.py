@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : pont entre le graphe de blocs et le contrat de plugin
 """Bridge the visual block graph and the standard plugin contract.
 
 A graph package uses the same loader and hooks as a code plugin, while its

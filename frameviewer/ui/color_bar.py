@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : echelle de couleur de la LUT sous l'histogramme
 """Echelle de couleur (degrade de la LUT courante) sous l'histogramme."""
 
 import cv2

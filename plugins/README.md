@@ -3,7 +3,10 @@
 Ce dossier vit **a cote de `FrameViewer.exe`** (ou a la racine du depot en
 mode source). Les plugins qu'il contient sont **decouverts mais decoches
 par defaut** : ils n'affectent rien tant qu'on ne les active pas depuis
-**Parametres > Plugins**. Voir `docs/plugins.md` pour l'API complete.
+**Parametres > Plugins**. Voir `docs/plugins.md` pour l'API complete ; dans
+l'appli, le bouton **?** de l'onglet Plugins en donne un resume (FR ou ENG
+selon la langue choisie). Le rendu des plugins (cache, pre-rendu, dessins
+dans la ROI) se regle dans **Parametres > Rendu des plugins**.
 
 ## Deux facons de faire un plugin
 
@@ -41,6 +44,32 @@ Version **code** :
   de detections (colonnes libres, associees a la volee via un dialogue),
   dessine les boites avec couleur/score/ellipse de covariance optionnels.
   CSV d'essai : `sample_detections.csv`.
+- `plugins_demo_frame_mode/` -- mode `RENDER_MODE = "frame"` : le plugin
+  renvoie l'image finale (vignettage, contours, etiquette), pre-rendue en
+  tache de fond (`RENDER_PREFETCH`) et visible dans la vue ROI
+  (`OVERLAY_IN_ROI`). Pas de fichier a deposer.
+- `plugins_carre_1_frame/`, `plugins_carre_2_overlay/`,
+  `plugins_carre_3_bas_niveau/`, `plugins_carre_4_plein_cadre/` -- le meme
+  sujet ecrit de quatre facons.
+  Un carre 100 x 100 au centre, avec un pixel rouge et sa trainee de
+  40 points sur un trajet en courbe, lu dans un des 3 CSV du dossier
+  (300 frames, regeneres par `dev_tools/make_carre_csv.py`). Une barre en haut (`add_dock(..., area="top")`) propose
+  Blanc, Gris et Noir.
+  - 1 : mode frame. Le carre teinte l'image affichee et affiche sa moyenne :
+    il suit la LUT.
+  - 2 : overlay simple, cache et pre-rendu par FrameViewer
+    (`RENDER_PREFETCH`).
+  - 3 : overlay sans cache FrameViewer. Le plugin pre-rend lui-meme les
+    3 couleurs autour de la frame, dans son thread.
+  - 4 : overlay sans cache FrameViewer. Le plugin pre-rend dans son thread
+    le calque plein cadre complet de la couleur affichee : quand la frame
+    est prete, render_overlay renvoie le calque sans rien calculer.
+
+  Les quatre sont ranges dans le groupe `cache_prefetch_demo` et lisent
+  leurs CSV par tranches (`FrameCsv`, voir `PLUGIN_API.md`) : ce sont des
+  modeles pour de gros CSV.
+
+  Comparaison detaillee : `plugin_cache_prefetch.md` (racine), bloc 2.
 - `plugins_code_patch/` -- incruste une mini-vignette (aiguille) dans un coin
   de la vue (hook `render_patch`).
 - `plugins_code_points/` -- lit un CSV fixe et dessine un point par frame

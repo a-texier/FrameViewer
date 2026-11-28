@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : tests des sources et des workers de fond
 from __future__ import annotations
 
 from pathlib import Path

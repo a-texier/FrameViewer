@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-12
+#### Obj  : formats de sortie des conversions et leurs options
 """Formats de sortie des conversions.
 
 Le dialogue propose d'abord un format, puis seulement les options qui ont un
@@ -367,7 +370,28 @@ class SpecializedFileWriter(_FixedSize):
             self._writer = None
 
 
-def ffmpeg_encode_args(spec: ExportSpec):
+def pruned_indices(start: int, end: int, step: int = 1) -> range:
+    """Frames start..end (incluses) en ne gardant qu'une frame sur ``step`` :
+    start, start + step, start + 2 * step..."""
+    return range(int(start), int(end) + 1, max(1, int(step)))
+
+
+def pruned_count(count: int, step: int = 1) -> int:
+    """Nombre de frames gardees sur ``count`` frames consecutives."""
+    return len(range(0, max(0, int(count)), max(1, int(step))))
+
+
+def _even_size(frame):
+    """MPEG-4 Part 2 n'existe qu'en 4:2:0 (dimensions paires) : OpenCV
+    rognerait la derniere ligne/colonne, on la duplique plutot."""
+    height, width = frame.shape[:2]
+    pad_y, pad_x = height % 2, width % 2
+    if not (pad_x or pad_y):
+        return frame
+    return cv2.copyMakeBorder(frame, 0, pad_y, 0, pad_x, cv2.BORDER_REPLICATE)
+
+
+def ffmpeg_encode_args(spec: ExportSpec, pix_fmt: str = "yuv420p"):
     """Arguments d'encodage ffmpeg pour H.264 / H.265."""
     args = ["-c:v", "libx264" if spec.encoder == "h264" else "libx265", "-preset", spec.speed]
     if spec.encoder == "h265":
@@ -379,11 +403,15 @@ def ffmpeg_encode_args(spec: ExportSpec):
         args += ["-tag:v", "hvc1"]
     else:
         args += ["-crf", str(spec.crf)]
-    return args + ["-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+    return args + ["-pix_fmt", pix_fmt, "-movflags", "+faststart"]
 
 
 class Mp4Writer(_FixedSize):
-    """MP4 8 bits : OpenCV (mpeg-4 part 2) ou ffmpeg alimente en images brutes."""
+    """MP4 8 bits : OpenCV (mpeg-4 part 2) ou ffmpeg alimente en images brutes.
+
+    La cadence n'est qu'une metadonnee : chaque frame recue est ecrite une
+    fois, a sa taille d'origine (sauf MPEG-4 en dimensions impaires, voir
+    ``_even_size``)."""
 
     def __init__(self, path, spec: ExportSpec):
         self._path = path
@@ -402,18 +430,31 @@ class Mp4Writer(_FixedSize):
             if not self._cv.isOpened():
                 raise RuntimeError(f"Encodeur MPEG-4 indisponible : {self._path}")
             return
+        self._start_ffmpeg(width, height, fps)
+
+    def _ffmpeg_input(self, ff, width, height, fps):
+        return [
+            ff, "-y", "-loglevel", "error",
+            "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}",
+            "-r", f"{fps:.6g}", "-i", "-", "-an",
+        ]  # fmt: skip
+
+    def _ffmpeg_encoder(self, width, height):
+        # yuv420p exige des dimensions paires : en taille impaire on encode en
+        # 4:4:4 pour garder la resolution exacte plutot que de completer l'image
+        odd = width % 2 or height % 2
+        return ffmpeg_encode_args(self._spec, "yuv444p" if odd else "yuv420p")
+
+    def _start_ffmpeg(self, width, height, fps, filters=()):
         ff = find_ffmpeg()
         if ff is None:
             raise RuntimeError("ffmpeg introuvable : installez-le ou choisissez MPEG-4.")
         cmd = [
-            ff, "-y", "-loglevel", "error",
-            "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{width}x{height}",
-            "-r", f"{fps:.6g}", "-i", "-", "-an",
-            # yuv420p exige des dimensions paires
-            "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-            *ffmpeg_encode_args(self._spec),
+            *self._ffmpeg_input(ff, width, height, fps),
+            *filters,
+            *self._ffmpeg_encoder(width, height),
             self._path,
-        ]  # fmt: skip
+        ]
         self._err = tempfile.TemporaryFile()
         self._proc = subprocess.Popen(
             cmd,
@@ -436,6 +477,8 @@ class Mp4Writer(_FixedSize):
         elif frame.shape[2] == 4:
             frame = frame[:, :, :3]
         frame = self._fit(np.ascontiguousarray(frame))
+        if self._spec.encoder == "mp4v":
+            frame = _even_size(frame)
         if self._cv is None and self._proc is None:
             self._open(frame.shape[1], frame.shape[0])
         if self._cv is not None:
@@ -486,6 +529,101 @@ class Mp4Writer(_FixedSize):
             if self._err is not None and self._proc is None:
                 self._err.close()
                 self._err = None
+
+
+# 1/60000 s : exact pour 7.5, 15, 24, 25, 30, 50, 60, 120, 240 et les cadences
+# NTSC (30000/1001...), et sous la limite de 65535 imposee par MPEG-4 Part 2
+VFR_TIMEBASE = 60000
+
+
+def segment_timeline(segments):
+    """[(frames, fps)] -> [(1re frame, instant de debut en s, fps)] des
+    morceaux non vides, mis bout a bout."""
+    timeline = []
+    first, start = 0, 0.0
+    for count, fps in segments:
+        count, fps = int(count), float(fps)
+        if count <= 0:
+            continue
+        if fps <= 0:
+            raise ValueError(f"cadence invalide : {fps}")
+        timeline.append((first, start, fps))
+        first += count
+        start += count / fps
+    return timeline
+
+
+def frame_time(timeline, index):
+    """Instant d'affichage (s) de la frame ``index`` de la sortie concatenee."""
+    current = timeline[0]
+    for entry in timeline:
+        if entry[0] > index:
+            break
+        current = entry
+    first, start, fps = current
+    return start + (index - first) / fps
+
+
+def setpts_expression(timeline):
+    """Expression ffmpeg ``setpts`` qui donne a la frame N l'instant calcule
+    par ``frame_time`` (arrondi au tic de VFR_TIMEBASE)."""
+    first, start, fps = timeline[-1]
+    expr = f"{start!r}+(N-{first})/{fps!r}"
+    for k in range(len(timeline) - 2, -1, -1):
+        first, start, fps = timeline[k]
+        expr = f"if(lt(N,{timeline[k + 1][0]}),{start!r}+(N-{first})/{fps!r},{expr})"
+    return f"round(({expr})/TB)"
+
+
+class VariableRateMp4Writer(Mp4Writer):
+    """Un seul MP4 qui enchaine des morceaux a cadences differentes.
+
+    Methode : horodatage variable. Chaque frame est encodee une seule fois et
+    recoit l'instant que lui donne la cadence de son morceau (filtre setpts,
+    ``-fps_mode passthrough`` : ffmpeg ne duplique ni ne supprime rien). Une
+    frame source illisible garde sa place dans le temps : la precedente est
+    repetee a sa place (compte dans ``filled``). Exige ffmpeg >= 5.1, meme
+    pour MPEG-4 (encodeur mpeg4 de ffmpeg, OpenCV ne sait pas horodater)."""
+
+    def __init__(self, path, spec: ExportSpec, segments):
+        super().__init__(path, spec)
+        self._timeline = segment_timeline(segments)
+        if not self._timeline:
+            raise ValueError("aucune frame a concatener")
+        self.total = sum(max(0, int(count)) for count, _fps in segments)
+        self.filled = 0
+        self._last = None
+
+    def _open(self, width, height):
+        filters = [
+            "-vf", f"settb=1/{VFR_TIMEBASE},setpts='{setpts_expression(self._timeline)}'",
+            "-fps_mode", "passthrough",
+            "-enc_time_base", f"1/{VFR_TIMEBASE}",
+            "-video_track_timescale", str(VFR_TIMEBASE),
+        ]  # fmt: skip
+        self._start_ffmpeg(width, height, self._timeline[0][2], filters)
+
+    def _ffmpeg_encoder(self, width, height):
+        if self._spec.encoder == "mp4v":
+            args = ["-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p"]
+            return args + ["-movflags", "+faststart"]
+        return super()._ffmpeg_encoder(width, height)
+
+    def write(self, index, frame):
+        while self.count < index:
+            self._repeat(frame)
+        super().write(index, frame)
+        self._last = frame
+
+    def _repeat(self, fallback):
+        super().write(self.count, self._last if self._last is not None else fallback)
+        self.filled += 1
+
+    def close(self):
+        if self._last is not None and self._proc is not None:
+            while self.count < self.total:
+                self._repeat(None)
+        super().close()
 
 
 def open_writer(spec: ExportSpec, dest: str, prefix: str = "frame"):

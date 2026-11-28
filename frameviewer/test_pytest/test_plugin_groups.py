@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-19
+#### Obj  : tests des groupes de plugins dans l'onglet Plugins
 from __future__ import annotations
 
 import os
@@ -137,3 +140,35 @@ def test_element_area_scrolls_and_its_handle_size_is_remembered(qapp):
     qapp.processEvents()
     sizes = again._plugins_panel._split.sizes()
     assert abs(sizes[1] - expected[1]) <= 2
+
+
+def test_element_swatch_follows_its_box_when_two_colors_are_given(qapp):
+    from frameviewer.plugins.api import FrameViewerPlugin
+    from frameviewer.plugins.loader import LoadedPlugin
+
+    class _Plugin(FrameViewerPlugin):
+        def overlay_elements(self, api):
+            return [
+                ("etat", "Etat", None, ((0, 200, 0), (0, 0, 220))),
+                ("fixe", "Fixe", None, (255, 0, 0)),
+            ]
+
+    window = MainWindow()
+    lp = LoadedPlugin("swatch_demo", "dir")
+    lp.instance = _Plugin()
+    window._plugins_panel._rebuild_elements(lp)
+    boxes = {
+        b.text(): b for b in window._plugins_panel._elem_scroll.findChildren(QtWidgets.QCheckBox)
+    }
+
+    def rgb(box):
+        return box.icon().pixmap(12, 12).toImage().pixelColor(6, 6).getRgb()[:3]
+
+    assert rgb(boxes["Etat"]) == (0, 200, 0)
+    boxes["Etat"].setChecked(False)
+    assert rgb(boxes["Etat"]) == (220, 0, 0)
+    boxes["Etat"].setChecked(True)
+    assert rgb(boxes["Etat"]) == (0, 200, 0)
+    boxes["Fixe"].setChecked(False)
+    assert rgb(boxes["Fixe"]) == (0, 0, 255)
+    window.close()

@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : traduction de l'interface (francais / anglais)
 """Runtime translation support for the hand-built Qt interface.
 
 FrameViewer predates a translation catalog and creates most widgets directly
@@ -131,6 +134,128 @@ EXACT_ENGLISH = {
     "Afficher le réticule": "Show crosshair",
     "Global — toutes les vues / application": "Global — all views / application",
     "Frames en avance :": "Frames ahead:",
+    "Rendu des plugins": "Plugin rendering",
+    "Cache des rendus plugin": "Plugin render cache",
+    "Pre-rendu autour de la frame :": "Pre-render around the frame:",
+    "Pre-rendu avant :": "Pre-render before:",
+    "apres :": "after:",
+    "Fenetre et memoire :": "Window and memory:",
+    "Reglages FrameViewer": "FrameViewer settings",
+    "Frames rendues en tache de fond AVANT la frame courante,\n"
+    "pour les plugins qui declarent RENDER_PREFETCH. 0 = aucune.": (
+        "Frames rendered in the background BEFORE the current frame,\n"
+        "for plugins that declare RENDER_PREFETCH. 0 = none."
+    ),
+    "Frames rendues en tache de fond APRES la frame courante,\n"
+    "pour les plugins qui declarent RENDER_PREFETCH. 0 = aucune.": (
+        "Frames rendered in the background AFTER the current frame,\n"
+        "for plugins that declare RENDER_PREFETCH. 0 = none."
+    ),
+    "Selon le plugin : RENDER_PREFETCH_BEFORE / _AFTER et RENDER_CACHE_MB\n"
+    "de chaque plugin, s'il les declare ; sinon les reglages ci-dessus.\n"
+    "Reglages FrameViewer : avant / apres ci-dessus pour tous les plugins,\n"
+    "et seule la limite commune du cache.": (
+        "As the plugin declares: each plugin's RENDER_PREFETCH_BEFORE / _AFTER and\n"
+        "RENDER_CACHE_MB, when declared; otherwise the settings above.\n"
+        "FrameViewer settings: before / after above for every plugin,\n"
+        "and only the shared cache limit."
+    ),
+    "Dessins plugin dans la ROI :": "Plugin drawings in the ROI:",
+    "Les variables, declarees dans le code du plugin :\n"
+    "- RENDER_CACHE = True : FrameViewer garde chaque rendu et le resert quand\n"
+    "  la meme frame revient. Le rendu reste dans le thread de l'interface.\n"
+    "- RENDER_PREFETCH = True : cache, plus le pre-rendu en tache de fond des\n"
+    "  frames avant et apres la courante. Le rendu doit etre pur et sans Qt.\n"
+    "- RENDER_PREFETCH_BEFORE / RENDER_PREFETCH_AFTER = N : fenetre propre du\n"
+    "  plugin (frames avant / apres), sans limite haute.\n"
+    "- RENDER_CACHE_MB = N : memoire maximale des rendus de ce plugin.\n"
+    "Sans elles, le plugin est rendu a chaque frame (il peut gerer son propre\n"
+    "cache).\n"
+    "\n"
+    "Les reglages ci-dessus ne s'appliquent qu'a ces plugins :\n"
+    "- Cache des rendus plugin : RENDER_CACHE ou RENDER_PREFETCH.\n"
+    "- Pre-rendu avant / apres : RENDER_PREFETCH seulement (0 a 50). Seule la\n"
+    "  fenetre autour de la frame courante est gardee : apres un saut, les\n"
+    "  rendus de l'ancienne position sont jetes.\n"
+    "- Fenetre et memoire : Selon le plugin (ses valeurs s'il les declare,\n"
+    "  sinon les reglages) ou Reglages FrameViewer (memes valeurs pour tous).\n"
+    "Un rendu en cache reste valide quand le contraste, la LUT ou les filtres\n"
+    "changent, sauf s'il lit l'image (api.displayed_frame) : il est alors refait.\n"
+    "Un calque overlay n'est garde que sur sa zone dessinee, et desactiver un\n"
+    "plugin vide ses rendus. Au-dela de la limite, les plus anciens sont jetes.": (
+        "The variables, declared in the plugin code:\n"
+        "- RENDER_CACHE = True: FrameViewer keeps each render and serves it again\n"
+        "  when the same frame comes back. Rendering stays on the UI thread.\n"
+        "- RENDER_PREFETCH = True: cache, plus background pre-rendering of the\n"
+        "  frames before and after the current one. Rendering must be pure, no Qt.\n"
+        "- RENDER_PREFETCH_BEFORE / RENDER_PREFETCH_AFTER = N: the plugin's own\n"
+        "  window (frames before / after), with no upper limit.\n"
+        "- RENDER_CACHE_MB = N: maximum memory of this plugin's renders.\n"
+        "Without them, the plugin is rendered on every frame (it can manage its\n"
+        "own cache).\n"
+        "\n"
+        "The settings above only apply to these plugins:\n"
+        "- Plugin render cache: RENDER_CACHE or RENDER_PREFETCH.\n"
+        "- Pre-render before / after: RENDER_PREFETCH only (0 to 50). Only the\n"
+        "  window around the current frame is kept: after a jump, the renders of\n"
+        "  the old position are dropped.\n"
+        "- Window and memory: As the plugin declares (its values if declared,\n"
+        "  otherwise the settings) or FrameViewer settings (same values for all).\n"
+        "A cached render stays valid when the contrast, the LUT or the filters\n"
+        "change, unless it reads the image (api.displayed_frame): it is then redone.\n"
+        "An overlay layer is only kept over its drawn area, and disabling a\n"
+        "plugin drops its renders. Past the limit, the oldest are dropped."
+    ),
+    "Details : selon le plugin (RENDER_CACHE / RENDER_PREFETCH)": (
+        "Details: depends on the plugin (RENDER_CACHE / RENDER_PREFETCH)"
+    ),
+    "Details": "Details",
+    "Garder FrameViewer en fond a la fermeture (zone de la barre des taches)": (
+        "Keep FrameViewer in the background when closed (system tray)"
+    ),
+    "Fermer la fenetre vide tout (source, caches, plugins) mais laisse\n"
+    "FrameViewer endormi pres de l'horloge : la reouverture est immediate.\n"
+    "Quitter pour de bon : clic droit sur l'icone > Quitter FrameViewer.": (
+        "Closing the window empties everything (source, caches, plugins) but\n"
+        "leaves FrameViewer asleep next to the clock: reopening is immediate.\n"
+        "To really quit: right-click the icon > Quitter FrameViewer."
+    ),
+    "Lancer FrameViewer au demarrage de Windows (en fond)": (
+        "Start FrameViewer with Windows (in the background)"
+    ),
+    "Ajoute FrameViewer au demarrage de la session Windows (utilisateur\n"
+    "courant, sans droits admin) : il demarre directement en fond, sans\n"
+    "fenetre, pret a s'ouvrir tout de suite. Le chemin de l'exe est mis a\n"
+    "jour a chaque lancement : apres un deplacement, lancer une fois l'exe\n"
+    "depuis son nouvel endroit suffit.": (
+        "Adds FrameViewer to the Windows session startup (current user, no\n"
+        "admin rights): it starts straight in the background, with no window,\n"
+        "ready to open at once. The exe path is updated at every launch: after\n"
+        "moving the exe, starting it once from its new place is enough."
+    ),
+    "Disponible seulement avec l'exe Windows de FrameViewer.": (
+        "Only available with the FrameViewer Windows exe."
+    ),
+    "Instance separee : elle quitte a la fermeture.": ("Separate instance: it quits when closed."),
+    "Demarrage avec Windows : reglage non enregistre": ("Start with Windows: setting not saved"),
+    "Lit a l'avance les frames brutes suivantes (disque ou partage reseau).\n"
+    "Utile sur un reseau lent. Independant du pre-rendu des plugins ci-dessus.": (
+        "Reads the next raw frames ahead (disk or network share).\n"
+        "Useful on a slow network. Independent of the plugin pre-render above."
+    ),
+    "Memoire occupee par le cache des rendus plugin sur sa limite.\n"
+    "Vert < 60 %, orange < 85 %, rouge au-dela : les rendus les plus\n"
+    "anciens sont alors jetes pour rester sous la limite.": (
+        "Memory used by the plugin render cache against its limit.\n"
+        "Green < 60 %, orange < 85 %, red above: the oldest renders\n"
+        "are then dropped to stay under the limit."
+    ),
+    "Selon le plugin": "As the plugin declares",
+    "Toujours": "Always",
+    "Jamais": "Never",
+    "Garde en memoire les rendus des plugins qui le declarent\n(RENDER_CACHE / RENDER_PREFETCH). Decocher pour forcer un rendu a chaque frame.": "Keeps the renders of plugins that declare it\n(RENDER_CACHE / RENDER_PREFETCH). Uncheck to force a render on every frame.",
+    "Frames rendues en tache de fond avant et apres la frame courante,\npour les plugins qui declarent RENDER_PREFETCH. 0 = desactive.": "Frames rendered in the background before and after the current frame,\nfor plugins that declare RENDER_PREFETCH. 0 = disabled.",
+    "Selon le plugin : attribut OVERLAY_IN_ROI de chaque plugin.\nToujours / Jamais : force l'affichage pour tous les plugins.": "As the plugin declares: each plugin's OVERLAY_IN_ROI attribute.\nAlways / Never: forces it for every plugin.",
     "Désactivé. Lecture directe depuis la source.": "Disabled. Reading directly from source.",
     "Journal des conversions": "Conversion log",
     "Effacer les terminées": "Clear completed",
@@ -217,7 +342,6 @@ EXACT_ENGLISH = {
     "MP4 sans re-compression  (ffmpeg, vidéo source uniquement)": "MP4 without re-encoding  (ffmpeg, video source only)",
     "PNG 8 bits  (affiché tel quel)": "8-bit PNG  (as displayed)",
     "TIFF 16 bits  (données brutes, sans LUT)": "16-bit TIFF  (raw data, without LUT)",
-    "Image X = frame, Y = niveau de gris (0-255), couleur = nombre\nde pixels : histogramme de la ROI empilé sur toute la séquence.": "Image X = frame, Y = grayscale level (0-255), color = pixel count;\nROI histograms are stacked across the full sequence.",
     "Grave directement dans chaque frame exportée :\n• le contraste/LUT/filtres courants\n• les boîtes .ver visibles\n• le calque SIDECAR (si coché)\nS'applique aux formats d'images rendues et aux vidéos ré-encodées.": "Burn directly into every exported frame:\n• current contrast/LUT/filters\n• visible .ver boxes\n• SIDECAR layer (when enabled)\nApplies to rendered image formats and re-encoded videos.",
     "Lier les vues": "Link views",
     "Gauche": "Left",
@@ -236,7 +360,15 @@ EXACT_ENGLISH = {
     "Nom commun :": "Common name:",
     "Extraire tous les morceaux...": "Extract all segments...",
     "Convertir la ROI": "Convert ROI",
-    "Padding autour du crop (px) :": "Padding around crop (px):",
+    "Zone exportée": "Exported area",
+    "Zone :": "Area:",
+    "Image entière": "Whole image",
+    "ROI suivie (boîte .ver)": "Tracked ROI (.ver box)",
+    "Marge :": "Margin:",
+    "Marge ajoutée de chaque côté de la ROI (fixe ou suivie).\nEx. 2 = 2 px de fond en plus tout autour.": "Margin added on each side of the ROI (fixed or tracked).\nE.g. 2 = 2 extra background px all around.",
+    "Image X = frame, Y = niveau de gris (0-255), couleur = nombre\nde pixels : histogramme de la zone empilé sur les frames exportées.": "Image X = frame, Y = gray level (0-255), color = pixel\ncount: histogram of the area stacked over the exported frames.",
+    "Trace une ROI dans la vue (ou clique une boîte .ver) pour\nn'exporter qu'une sous-zone.": "Draw an ROI in the view (or click a .ver box) to\nexport only a sub-area.",
+    "Zone exportée par défaut : la ROI.\nActiver puis tracer un rectangle vert dans la vue : Convertir,\nExtraire et les morceaux proposent alors cette ROI, et la capture\nd'image n'enregistre qu'elle. Modifiable dans chaque dialogue.": "Default exported area: the ROI.\nEnable it, then draw a green rectangle in the view: Convert,\nExtract and segments then offer this ROI, and image capture\nsaves only that area. Can be changed in each dialog.",
     "Exporter aussi la heatmap des histogrammes (PNG, à côté)": "Also export the histogram heatmap (PNG, alongside)",
     "Export custom des calques": "Custom layer export",
     "Calques .ver (décoche ceux à exclure)": ".ver layers (clear those to exclude)",
@@ -261,6 +393,10 @@ EXACT_ENGLISH = {
     "Fusion : charger une source dans les deux vues du haut": "Blend: load a source in both upper views",
     "Fusion : séquences vides": "Blend: sequences are empty",
     "Aucune source chargée.": "No source loaded.",
+    "Connexion a la source coupee, attente du reseau...": "Connection to the source lost, waiting for the network...",
+    "Connexion a la source retablie.": "Connection to the source restored.",
+    "Connexion coupee, attente du reseau...": "Connection lost, waiting for the network...",
+    "La source ne repond plus (partage reseau coupe).\nNouvelle tentative chaque seconde, reprise automatique.": "The source no longer answers (network share down).\nRetrying every second, resumes automatically.",
     "Aucune frame composée (vues vides ?).": "No composed frame (empty views?).",
     "Trace un rectangle vert dans la vue : seule cette zone sera exportée.": "Draw a green rectangle in the view: only this area will be exported.",
     "Suivi ROI annulé.": "ROI tracking canceled.",
@@ -425,7 +561,11 @@ EXACT_ENGLISH = {
     "Place la timeline sur la frame de debut souhaitee, puis clique IN.": "Move the timeline to the required start frame, then click IN.",
     "La zone IN / OUT reste eclairee. Deplace d'abord la timeline sous les images, puis clique OUT ici. OUT doit etre strictement apres IN.": "The IN / OUT area remains highlighted. First move the timeline below the images, then click OUT here. OUT must be strictly after IN.",
     "Extraire ouvre directement l'export de la plage IN/OUT. Pour construire plusieurs plages, clique Ajouter morceau; definis ensuite un nouveau couple IN/OUT.": "Extract opens export for the IN/OUT range directly. To build several ranges, click Add segment, then define another IN/OUT pair.",
-    "La liste montre toutes les plages ajoutees. Extraire morceaux ouvre un export unique dans le format choisi et traite toutes les plages en une fois.": "The list shows every added range. Extract segments opens one export setup in the chosen format and processes all ranges at once.",
+    "La liste montre toutes les plages ajoutees. Extraire morceaux les traite en une fois : chaque morceau sort a part (dossier d'images, ou MP4 avec sa propre cadence), ou bien Concatener les enchaine dans une seule sortie.": (
+        "The list shows every added range. Extract segments processes them at once: "
+        "each segment is written on its own (image folder, or MP4 at its own frame rate), "
+        "or Concatenate chains them into a single output."
+    ),
     "Les fichiers YOLO .txt sont des annotations natives, pas des donnees plugin. Ouvre donc Hist / Calque avant leur chargement.": "YOLO .txt files are native annotations, not plugin data. Open Histogram / Layers before loading them.",
     "Glisse Annotations YOLO sur le canvas. Chaque .txt porte le meme nom que son image et classes.txt nomme la classe vehicle.": "Drag YOLO annotations onto the canvas. Each .txt has the same name as its image and classes.txt names class 0 vehicle.",
     "Dans Hist / Calque, decoche annotations_yolo (ou son enfant vehicle). Le bouton global Afficher les overlays n'est pas utilise : les overlays des plugins restent independants.": "In Histogram / Layers, clear annotations_yolo (or its vehicle child). The global Show overlays switch is not used: plugin overlays remain independent.",
@@ -463,7 +603,6 @@ EXACT_ENGLISH = {
     "Capturer la frame courante (Ctrl+E)": "Capture the current frame (Ctrl+E)",
     "Activer / desactiver le son (MP4 uniquement)": "Enable / disable audio (MP4 only)",
     "Appareil photo : le format et les options s'ouvrent dans une fenêtre, puis choix du dossier d'enregistrement.": "Camera: format and options open in a dialog, followed by the output folder selection.",
-    "Rogner l'export sur une sous-zone.\nActiver puis tracer un rectangle vert dans la vue :\nseule cette zone est exportée (clip IN→OUT et morceaux).": "Crop export to a sub-area.\nEnable it, then draw a green rectangle in the view:\nonly this area is exported (IN→OUT clip and segments).",
     "Marquer le début du clip à la frame courante": "Set clip start to the current frame",
     "Marquer la fin du clip à la frame courante": "Set clip end to the current frame",
     "Zone sélectionnée pour l'extraction": "Range selected for extraction",
@@ -577,12 +716,14 @@ EXACT_ENGLISH = {
     ".ver court, frames 1-based": "Short .ver, 1-based frames",
     ".ver long": "Long .ver",
     "Export / Conversion": "Export / Conversion",
-    "Zoom du crop + histogramme + statistiques (min/max/moyenne/σ/médiane). Bouton <b>Convertir…</b> : exporte le crop fixe ou suivi sur toute la séquence dans les formats actifs, avec padding réglable et heatmap d'histogrammes en option.": "Crop zoom + histogram + statistics (min/max/mean/σ/median). <b>Convert…</b> exports the fixed or tracked crop across the full sequence using active formats, with adjustable padding and an optional histogram heatmap.",
+    "Zoom du crop + histogramme + statistiques (min/max/moyenne/σ/médiane). Bouton <b>Convertir…</b> : ouvre Convertir (toute la séquence) avec la zone exportée réglée sur cette ROI, fixe ou suivie.": "Crop zoom + histogram + statistics (min/max/mean/σ/median). <b>Convert…</b> button: opens Convert (whole sequence) with the exported area set to this ROI, fixed or tracked.",
     "Même flux affiché à deux instants : la frame <b>i-N</b> à gauche (vue figée « Past Frame », bandeau vert clair) et la frame courante <b>i</b> à droite (vue moteur, bord vert). Réglez <b>N</b> dans la barre d'outils. Idéal pour comparer une frame à son passé (mouvement, dérive).": "The same stream at two times: frame <b>i-N</b> on the left (frozen “Past Frame” view, light-green header) and current frame <b>i</b> on the right (engine view, green border). Set <b>N</b> in the toolbar. This is useful for comparing a frame with its past state (movement, drift).",
     "Même nom de base : <b>images/frame_05000.png</b> ↔ <b>labels/frame_05000.txt</b>, sans tenir compte de la casse.": "Same base name: <b>images/frame_05000.png</b> ↔ <b>labels/frame_05000.txt</b>, case-insensitive.",
     "Formats vidéo, dossiers d'images et formats optionnels actifs. Case « tel qu'affiché » : grave calques + contraste dans l'export.": "Video formats, image folders, and active optional formats. “As displayed” burns layers + contrast into the export.",
     "Convertir (bouton par vue / barre du bas)": "Convert (per-view button / bottom bar)",
     "Même export, sur toute la séquence de cette source.": "Same export across this source's full sequence.",
+    "Image entière, ROI fixe ou ROI suivie (boîte .ver), avec marge et heatmap des histogrammes ; le bouton vert ROI la prérègle. Les boîtes exportées sont recalées, rognées ou retirées selon la zone.": "Whole image, fixed ROI or tracked ROI (.ver box), with a margin and a histogram heatmap; the green ROI button presets it. Exported boxes are shifted, clipped or removed to match the area.",
+    "Ouvre Convertir sur toute la séquence, zone exportée réglée\nsur cette ROI (suivant la boîte .ver si un suivi est actif) :\nmarge, heatmap des histogrammes et élagage dans le dialogue.": "Opens Convert over the whole sequence, exported area set\nto this ROI (following the .ver box when tracking is on):\nmargin, histogram heatmap and pruning in the dialog.",
     "Capture la frame courante en PNG (avec ou sans calques, au choix).": "Capture the current frame as PNG, with or without layers.",
     "Échap": "Esc",
     "Clavier": "Keyboard",
@@ -615,7 +756,6 @@ EXACT_ENGLISH = {
     "Dossier de destination pour les TIFF...": "Destination folder for TIFF files...",
     "Dossier de destination pour les PNG 16 bits...": "Destination folder for 16-bit PNG files...",
     "Dossier de destination des morceaux...": "Segment destination folder...",
-    "Exporter le crop ROI...": "Export ROI crop...",
     "Dossier de destination pour les .ver...": "Destination folder for .ver files...",
     "Enregistrer la capture...": "Save capture...",
     "Enregistrer la lecture vidéo...": "Save video recording...",
@@ -639,6 +779,89 @@ EXACT_ENGLISH = {
     "Exporter tel qu'affiché (calques + contraste gravés)": "Export as displayed (layers + contrast burned in)",
     "Exporter aussi les calques (SIDECAR, .ver) et données plugin par morceau": "Also export layers (SIDECAR, .ver) and plugin data per segment",
     "Chaque morceau est nommé {nom}_{frameIN}_{frameOUT}.": "Each segment is named {name}_{frameIN}_{frameOUT}.",
+    "Chaque morceau est nommé {nom}_{frameIN}_{frameOUT}.\nMorceaux concaténés : une seule sortie {nom}_concat.": (
+        "Each segment is named {name}_{frameIN}_{frameOUT}.\n"
+        "Concatenated segments: a single output {name}_concat."
+    ),
+    "Ne change que la vitesse de lecture : toutes les frames sont écrites, une fois chacune, à leur taille d'origine.": (
+        "Only changes the playback speed: every frame is written, once each, at its original size."
+    ),
+    "Élaguer (1 frame sur N)": "Prune (1 frame out of N)",
+    "Garde les frames 0, N, 2N... de la plage ; calques et annotations exportés suivent la même numérotation.": (
+        "Keeps frames 0, N, 2N... of the range; exported layers and annotations follow "
+        "the same numbering."
+    ),
+    "Extraire morceaux": "Extract segments",
+    "Chaque morceau sort à part (dossier d'images, ou MP4 avec sa propre cadence, réglée dans la liste des morceaux).": (
+        "Each segment is written on its own (image folder, or MP4 at its own frame rate, "
+        "set in the segment list)."
+    ),
+    "Concaténer": "Concatenate",
+    "Une seule sortie : images numérotées en continu, ou un MP4 qui enchaîne les morceaux chacun à sa cadence (horodatage variable, ffmpeg).": (
+        "A single output: images numbered continuously, or one MP4 chaining the segments "
+        "each at its own rate (variable time stamps, ffmpeg)."
+    ),
+    "Affichage, réseau et plugins": "Display, network and plugins",
+    "Paramètres > Affichage > Interpolation": "Settings > Display > Interpolation",
+    "Décoché (défaut) : pixels carrés nets au zoom. Coché : lissage bilinéaire.": (
+        "Unchecked (default): sharp square pixels when zoomed. Checked: bilinear smoothing."
+    ),
+    "Source sur le réseau": "Source on the network",
+    "Si le partage est coupé, la vue l'indique en rouge et la lecture reprend seule quand il revient (nouvel essai chaque seconde).": (
+        "If the share drops, the view says so in red and playback resumes on its own when "
+        "it comes back (new attempt every second)."
+    ),
+    "Paramètres > Rendu des plugins": "Settings > Plugin rendering",
+    "Cache des rendus, pré-rendu autour de la frame, et dessins des plugins dans la vue ROI (selon le plugin, toujours ou jamais).": (
+        "Render cache, pre-rendering around the frame, and plugin drawings in the ROI view "
+        "(as the plugin declares, always or never)."
+    ),
+    "Jauge memoire": "Memory gauge",
+    "Sous les dessins dans la ROI : cache des rendus plugin sur sa limite (vert, orange, rouge) et memoire totale de FrameViewer. Seuls les plugins RENDER_CACHE / RENDER_PREFETCH = True l'utilisent.": (
+        "Under the ROI drawings: plugin render cache against its limit (green, orange, red) "
+        "and FrameViewer total memory. Only RENDER_CACHE / RENDER_PREFETCH = True plugins use it."
+    ),
+    "+ Details": "+ Details",
+    "Les explications grises des Parametres sont repliees a chaque lancement : cliquer sur + pour les lire.": (
+        "The grey explanations of the Settings are folded at every launch: click + to read them."
+    ),
+    "- valeur +": "- value +",
+    "Chaque champ numerique a un bouton - et un bouton + ; rester appuye fait defiler la valeur.": (
+        "Every number field has a - and a + button; holding one down keeps stepping the value."
+    ),
+    "Mode fond (zone de la barre des taches)": "Background mode (system tray)",
+    "Fermer la fenetre vide tout mais laisse FrameViewer endormi pres de l'horloge : la reouverture est immediate. Un double-clic sur l'exe ou un fichier reveille cette instance. Clic droit sur l'icone : nouvelle instance separee, ou Quitter FrameViewer.": (
+        "Closing the window empties everything but leaves FrameViewer asleep next to the "
+        "clock: reopening is immediate. Double-clicking the exe or a file wakes that "
+        "instance. Right-click the icon: separate new instance, or quit FrameViewer."
+    ),
+    "Demarrage avec Windows": "Start with Windows",
+    "Option de Parametres > Affichage (exe Windows) : FrameViewer demarre en fond a l'ouverture de session. Exe deplace : le relancer une fois depuis son nouvel endroit met l'entree a jour.": (
+        "Option in Settings > Display (Windows exe): FrameViewer starts in the background "
+        "when the session opens. Moved exe: starting it once from its new place updates "
+        "the entry."
+    ),
+    "Morceau": "Segment",
+    "Plage": "Range",
+    "Frames": "Frames",
+    "Concaténer les morceaux en une seule sortie": "Concatenate the segments into a single output",
+    "Images : toutes les frames des morceaux, dans l'ordre, dans un seul\ndossier, numérotées en continu.\nMP4 : une seule vidéo qui enchaîne les morceaux, chacun à sa cadence\n(horodatage variable, aucune frame dupliquée ni perdue).": (
+        "Images: every frame of the segments, in order, in a single\n"
+        "folder, numbered continuously.\n"
+        "MP4: a single video chaining the segments, each at its own rate\n"
+        "(variable time stamps, no frame duplicated or lost)."
+    ),
+    "Cadence de lecture de ce morceau dans le MP4. Elle ne change ni\nle nombre de frames écrites, ni leur taille.": (
+        "Playback rate of this segment in the MP4. It changes neither\n"
+        "the number of frames written nor their size."
+    ),
+    "Cadences différentes : la concaténation MP4 demande ffmpeg (horodatage variable).": (
+        "Different rates: MP4 concatenation needs ffmpeg (variable time stamps)."
+    ),
+    "Cadences différentes : un seul MP4 à horodatage variable, chaque frame gardée une fois avec la durée de son morceau.": (
+        "Different rates: a single MP4 with variable time stamps, each frame kept "
+        "once with the duration of its segment."
+    ),
     "ROI fixe": "Fixed ROI",
     "(même zone exportée à chaque frame)": "(same area exported on every frame)",
     "Choisis la plage de frames à exporter, les tracks .ver à inclure, puis comment répartir ces tracks entre les fichiers de sortie.": "Choose the frame range to export, the .ver tracks to include, and how to distribute them among output files.",
@@ -665,7 +888,11 @@ EXACT_ENGLISH = {
     "+ Ajouter une entrée": "+ Add input",
     "Nouveau plugin code": "New code plugin",
     "Console plugins": "Plugin console",
-    "Tester sur la frame courante": "Test on current frame",
+    "Copier": "Copy",
+    "Logs : All": "Logs: All",
+    "Reload : All": "Reload: All",
+    "All (tous les plugins)": "All (every plugin)",
+    "(aucun plugin actif)": "(no active plugin)",
     "Diagnostic environnement": "Environment diagnostics",
     "Exporter frame + commande VS Code": "Export frame + VS Code command",
     "Défilement auto": "Auto-scroll",
@@ -724,6 +951,7 @@ EXACT_ENGLISH = {
     "Ouvre/ferme le panneau : calques SIDECAR/.ver + histogramme,\nplugins, paramètres (3 onglets)": "Open/close the panel: SIDECAR/.ver layers + histogram,\nplugins, settings (3 tabs)",
     "Affichage": "Display",
     "Ligne d'infos sous chaque vue": "Info line under each view",
+    "Lisse les pixels au zoom (interpolation bilineaire).\nDecoche : pixels carres nets, couleur brute de chaque pixel.": "Smooths pixels when zoomed (bilinear interpolation).\nUnchecked: sharp square pixels, raw color of each pixel.",
     "Fichier de la frame courante, taille, type de données, codec,\nfps, position et horodatage (date du fichier ou temps vidéo).": "Current frame file, size, data type, codec,\nfps, position and time stamp (file date or video time).",
     "Thème :": "Theme:",
     "Sombre": "Dark",
@@ -811,6 +1039,12 @@ EXACT_ENGLISH = {
     "Qualité :": "Quality:",
     "Vitesse d'encodage :": "Encoding speed:",
     "Cadence :": "Frame rate:",
+    "Élaguer : garder 1 frame sur": "Prune: keep 1 frame out of",
+    "Garde les frames 0, N, 2N... de la plage choisie.\nLa cadence ne change que la vitesse de lecture, jamais le nombre de frames.": (
+        "Keeps frames 0, N, 2N... of the chosen range.\n"
+        "The frame rate only changes the playback speed, never the frame count."
+    ),
+    "N : une frame gardée toutes les N frames (N >= 2).": "N: one frame kept every N frames (N >= 2).",
     "8 bits": "8 bits",
     "16 bits (données brutes)": "16 bits (raw data)",
     "32 bits (données brutes)": "32 bits (raw data)",
@@ -901,6 +1135,22 @@ EXACT_ENGLISH = {
 
 
 PHRASE_ENGLISH = (
+    ("ROI fixe :", "Fixed ROI:"),
+    (
+        "ROI suivie : la zone suit la boîte .ver du track",
+        "Tracked ROI: the area follows the .ver box of track",
+    ),
+    ("Frames en sortie :", "Output frames:"),
+    ("Cadence variable :", "Variable frame rate:"),
+    ("Source inaccessible :", "Source unavailable:"),
+    ("OpenCV ne parvient pas a rouvrir:", "OpenCV cannot reopen:"),
+    ("n'est pas disponible dans un rendu precharge", "is not available in a prefetched render"),
+    ("cadence invalide :", "invalid frame rate:"),
+    ("aucune frame a concatener", "no frame to concatenate"),
+    (
+        "frame(s) illisible(s) remplacée(s) par la précédente.",
+        "unreadable frame(s) replaced by the previous one.",
+    ),
     ("morceau(x) exporté(s)", "segment(s) exported"),
     ("canal(aux)", "channel(s)"),
     ("erreur(s)", "error(s)"),

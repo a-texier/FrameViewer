@@ -12,7 +12,11 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent
-PLUGINS = ("plugins_demo_showcase", "plugins_demo_2_multivue_kpts")
+PLUGINS = (
+    "plugins_demo_showcase",
+    "plugins_demo_2_multivue_kpts",
+    "plugins_demo_ultra_complet",
+)
 
 
 def check() -> None:

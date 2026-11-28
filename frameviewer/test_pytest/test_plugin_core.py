@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-19
+#### Obj  : tests du chargeur de plugins et de l'API
 from __future__ import annotations
 
 import json
@@ -8,12 +11,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
 
 from frameviewer.core import annotations
 from frameviewer.plugins import loader as loader_mod
-from frameviewer.plugins.api import FrameViewerPlugin, PluginAPI, _env_version_hint
-from frameviewer.plugins.loader import LoadedPlugin, PluginLoader
+from frameviewer.plugins.api import PluginAPI, _env_version_hint
+from frameviewer.plugins.loader import PluginLoader
 from frameviewer.ui.csv_mapper_dialog import CsvColumnMapperDialog
 from frameviewer.workers.prefetch_thread import _PrefetchThread
 
@@ -281,25 +284,50 @@ def test_pointer_key_and_drop_dispatch(loaded):
     assert loader.dispatch_drop("sample.dat") is False
 
 
-def test_plugin_test_report_covers_missing_failing_and_rendering_plugins(loaded):
+def test_reload_plugin_reloads_one_plugin_in_place(loaded, plugin_roots):
+    window, loader = loaded
+    first, _second = plugin_roots
+    full = loader.find("full")
+    second = loader.find("second")
+    old_instance, other = full.instance, second.instance
+    discarded = []
+    window._discard_plugin_dock = discarded.append
+    source = (first / "plugins_full" / "plugin.py").read_text(encoding="utf-8")
+    (first / "plugins_full" / "plugin.py").write_text(
+        source.replace('name = "Full"', 'name = "Full v2"'), encoding="utf-8"
+    )
+
+    assert loader.reload_plugin("full") is full  # same object: cards stay valid
+    assert full.instance is not old_instance and full.name == "Full v2"
+    assert full.enabled and second.instance is other  # nothing else reloaded
+    assert discarded == ["full"]  # the dock of the old instance is closed
+    text = "\n".join(loader.log_lines("full"))
+    assert "dechargement" in text and "rechargement de" in text and "charge (actif)" in text
+
+
+def test_reload_plugin_reports_unknown_and_vanished_plugins(loaded, plugin_roots):
     _window, loader = loaded
-    assert "introuvable" in loader.run_plugin_test("nope", 0, (4, 4))
-    report = loader.run_plugin_test("full", 0, (8, 6))
-    assert "get_overlays -> list de 1" in report
-    assert "render_overlay -> ndarray shape=(6, 8, 4)" in report
-    assert "render_panel -> ndarray" in report
-    failing = loader.run_plugin_test("second", 0, (8, 6))
-    assert "EXCEPTION" in failing and "hook casse" in failing
+    first, _second = plugin_roots
+    assert loader.reload_plugin("nope") is None
+    assert "plugin inconnu" in loader.log_records()[-1]["text"]
+    (first / "plugins_second" / "plugin.py").unlink()
+    assert loader.reload_plugin("second") is None
+    record = loader.log_records()[-1]
+    assert record["level"] == "error" and "introuvable" in record["text"]
 
-    broken = LoadedPlugin("broken", loader.plugins[0].folder)
-    broken.error = "Traceback: boom"
-    loader.plugins.append(broken)
-    assert "non charge" in loader.run_plugin_test("broken", 0, (4, 4))
 
-    bare = LoadedPlugin("bare", loader.plugins[0].folder)
-    bare.instance = FrameViewerPlugin()
-    loader.plugins.append(bare)
-    assert "aucun hook de rendu" in loader.run_plugin_test("bare", 0, (4, 4))
+def test_reload_all_summarizes_new_and_removed_plugins(loaded, plugin_roots):
+    _window, loader = loaded
+    first, _second = plugin_roots
+    _write_plugin(first, "plugins_third", SECOND_PLUGIN)
+    (first / "plugins_empty").mkdir()
+    import shutil
+
+    shutil.rmtree(first / "plugins_second")
+    loader.reload_all()
+    summary = loader.log_records()[-1]["text"]
+    assert "nouveaux : third" in summary and "retires : second" in summary
+    assert any("pas de plugin.py" in r["text"] for r in loader.log_records())
 
 
 def test_reload_unloads_then_rediscovers(loaded):
@@ -328,6 +356,86 @@ def test_log_metadata_error_level_formatting_and_bound():
     assert loader.log_records() == []
 
 
+def test_log_with_a_wrong_level_still_opens_the_console(qapp):
+    from frameviewer.ui.plugin_console_dialog import _record_html
+
+    loader = PluginLoader(_Window())
+    loader.log("points", [1, 2])
+    loader.log("niveau inconnu", level="debug")
+    first, second = loader.log_records()
+    assert first["level"] == "warn" and "niveau invalide : [1, 2]" in first["text"]
+    assert second["level"] == "warn" and "'debug'" in second["text"]
+    assert "niveau invalide" in _record_html(first)
+
+
+def test_log_since_keeps_working_once_the_journal_is_full():
+    loader = PluginLoader(_Window())
+    for index in range(4999):
+        loader.log(str(index))
+    seen = loader.log_seq()
+    for index in range(10):
+        loader.log(f"new {index}")
+    # The old console compared list lengths: stuck at 5000 forever.
+    records, lost = loader.log_since(seen)
+    assert [r["text"] for r in records] == [f"new {i}" for i in range(10)] and lost == 0
+    assert loader.log_count() == 5000 and loader.log_dropped() == 9
+
+    stale = loader.log_seq()
+    for index in range(6000):
+        loader.log(str(index))
+    records, lost = loader.log_since(stale)
+    assert len(records) == 5000 and lost == 1000  # said, not hidden
+
+    loader.clear_log()
+    loader.log("after clear")
+    records, lost = loader.log_since(stale)
+    assert [r["text"] for r in records] == ["after clear"] and lost == 0
+
+
+def test_capture_only_redirects_the_calling_thread(capsys):
+    import threading
+
+    loader = PluginLoader(_Window())
+    inside = threading.Event()
+    release = threading.Event()
+
+    def plugin_call():
+        with loader._capture("[bg]", origin="pre-rendu"):
+            inside.set()
+            release.wait(5)
+            print("from the plugin thread")
+
+    worker = threading.Thread(target=plugin_call)
+    worker.start()
+    assert inside.wait(5)
+    print("from the ui thread")  # must not be captured as plugin "bg"
+    release.set()
+    worker.join(5)
+    texts = [(r["pid"], r["origin"], r["text"]) for r in loader.log_records()]
+    assert texts == [("bg", "pre-rendu", "from the plugin thread")]
+    assert "from the ui thread" in capsys.readouterr().out
+
+
+def test_report_uncaught_attributes_plugin_callbacks(loaded):
+    _window, loader = loaded
+    full = loader.find("full")
+    source = "def slot():\n    raise ValueError('bouton casse')\n"
+    code = compile(source, full.folder + "/plugin.py", "exec")
+    namespace = {}
+    exec(code, namespace)
+    try:
+        namespace["slot"]()
+    except ValueError as exc:
+        assert loader.report_uncaught(type(exc), exc, exc.__traceback__) == "full"
+    record = loader.log_records()[-1]
+    assert record["pid"] == "full" and record["level"] == "error"
+    assert "bouton casse" in record["text"]
+    try:
+        raise KeyError("ailleurs")
+    except KeyError as exc:
+        assert loader.report_uncaught(type(exc), exc, exc.__traceback__) is None
+
+
 def test_stream_tee_forwards_complete_lines_and_flushes_tail():
     class Broken:
         def write(self, _text):
@@ -345,7 +453,7 @@ def test_stream_tee_forwards_complete_lines_and_flushes_tail():
     assert sink == ["[p] a", "[p] b"]
 
 
-def test_alpha_stack_and_result_description():
+def test_alpha_stack():
     base = np.zeros((2, 3, 4), np.uint8)
     base[..., 0] = 255
     base[..., 3] = 255
@@ -356,8 +464,6 @@ def test_alpha_stack_and_result_description():
     assert out.shape == base.shape
     assert tuple(out[0, 0]) == (0, 255, 0, 255) and tuple(out[0, 2]) == (255, 0, 0, 255)
     assert loader_mod._alpha_stack(base, np.zeros((0, 0, 4), np.uint8)) is base
-    assert loader_mod._describe_result(None).startswith("None")
-    assert loader_mod._describe_result(3) == "int"
 
 
 def test_environment_report_and_user_directories(tmp_path, monkeypatch):
@@ -427,10 +533,40 @@ def test_api_add_dock_tabifies_successive_docks(qapp):
     main = QtWidgets.QMainWindow()
     api = PluginAPI(main, "dir", "demo")
     first = api.add_dock(QtWidgets.QLabel("a"), "A", area="left")
-    second = api.add_dock(QtWidgets.QLabel("b"), "B")
+    second = api.add_dock(QtWidgets.QLabel("b"), "B", area="left")
     assert first.property("frameviewer_plugin_owned") is True
     assert main._plugin_last_dock is second
     assert second in main.tabifiedDockWidgets(first)
+    main.close()
+
+
+def test_api_add_dock_honours_the_requested_area(qapp):
+    """Un dock n'est groupe qu'avec un dock plugin de sa propre zone : "left"
+    apres une barre "top" va bien a gauche, et rejoint ensuite l'autre "left"
+    meme si un dock d'une autre zone a ete ouvert entre-temps."""
+    main = QtWidgets.QMainWindow()
+    api = PluginAPI(main, "dir", "demo")
+    top = api.add_dock(QtWidgets.QLabel("t"), "T", area="top")
+    left = api.add_dock(QtWidgets.QLabel("l"), "L", area="left")
+    right = api.add_dock(QtWidgets.QLabel("r"), "R")
+    left2 = api.add_dock(QtWidgets.QLabel("l2"), "L2", area="left")
+    assert main.dockWidgetArea(top) == QtCore.Qt.TopDockWidgetArea
+    assert main.dockWidgetArea(left) == QtCore.Qt.LeftDockWidgetArea
+    assert main.dockWidgetArea(right) == QtCore.Qt.RightDockWidgetArea
+    assert main.dockWidgetArea(left2) == QtCore.Qt.LeftDockWidgetArea
+    assert left not in main.tabifiedDockWidgets(top)
+    assert left2 in main.tabifiedDockWidgets(left)
+    assert right not in main.tabifiedDockWidgets(left)
+    main.close()
+
+
+def test_api_add_dock_keeps_a_top_bar_out_of_side_docks(qapp):
+    main = QtWidgets.QMainWindow()
+    api = PluginAPI(main, "dir", "demo")
+    side = api.add_dock(QtWidgets.QLabel("a"), "A", area="right")
+    top = api.add_dock(QtWidgets.QLabel("b"), "B", area="top")
+    assert main.dockWidgetArea(top) == QtCore.Qt.TopDockWidgetArea
+    assert top not in main.tabifiedDockWidgets(side)
     main.close()
 
 
@@ -563,3 +699,77 @@ def test_prefetch_thread_scales_skips_missing_and_honours_stop(qapp):
     stopped.stop()
     stopped.run()
     assert len(received) == 1
+
+
+def test_nested_elements_follow_their_parent():
+    from frameviewer.plugins.api import element_swatch, normalize_elements
+    from frameviewer.plugins.loader import LoadedPlugin
+
+    items = normalize_elements(
+        [
+            ("det", "DET"),
+            ("det:g1", "g1", "det", (1, 2, 3)),
+            ("x", "orphan", "missing"),
+            ("bad",),
+            ("duo", "duo", None, ([0, 200, 0], (0, 0, 220))),
+            ("broken", "broken", None, ((0, 1, 2), "red")),
+        ]
+    )
+    assert items == [
+        ("det", "DET", None, None),
+        ("det:g1", "g1", "det", (1, 2, 3)),
+        ("x", "orphan", None, None),
+        ("duo", "duo", None, ((0, 200, 0), (0, 0, 220))),
+        ("broken", "broken", None, None),
+    ]
+    assert element_swatch(items[3][3], True) == (0, 200, 0)
+    assert element_swatch(items[3][3], False) == (0, 0, 220)
+    assert element_swatch((1, 2, 3), False) == (1, 2, 3)
+    assert element_swatch(None, True) is None
+    window = _Window()
+    lp = LoadedPlugin("demo", "dir")
+    lp.element_parents = {"det:g1": "det"}
+    window._plugin_loader.plugins = [lp]
+    states = {"det": False, "det:g1": True}
+    window._plugin_elements = lambda pid, view_key: states
+    api = PluginAPI(window, "dir", "demo")
+    # Un enfant coche reste eteint tant que son parent est decoche.
+    assert api.element_enabled("det:g1") is False
+    states["det"] = True
+    assert api.element_enabled("det:g1") is True
+
+
+def test_api_settings_survive_a_new_api_and_prefetch_refuses_ui_calls(qapp, tmp_path):
+    from frameviewer.plugins.loader import _PrefetchAPI
+
+    store = QtCore.QSettings(str(tmp_path / "s.ini"), QtCore.QSettings.IniFormat)
+    window = _Window()
+    window._plugin_settings = lambda: store
+    PluginAPI(window, "dir", "demo").set_setting("zoom", {"x": [1, 2]})
+    assert PluginAPI(window, "dir", "demo").setting("zoom") == {"x": [1, 2]}
+    assert PluginAPI(window, "dir", "other").setting("zoom", 5) == 5
+    pre = _PrefetchAPI(window, "dir", "demo", {}, None, None)
+    for call in (lambda: pre.go_to_frame(3), lambda: pre.set_setting("zoom", 1)):
+        with pytest.raises(RuntimeError):
+            call()
+    assert pre.setting("zoom") == {"x": [1, 2]}  # lire reste permis
+
+
+def test_frame_change_is_dispatched_only_to_plugins_that_listen():
+    from frameviewer.plugins.api import FrameViewerPlugin
+    from frameviewer.plugins.loader import LoadedPlugin
+
+    seen = []
+
+    class Listener(FrameViewerPlugin):
+        def on_frame_changed(self, api, frame_idx):
+            seen.append(frame_idx)
+
+    window = _Window()
+    loader = window._plugin_loader
+    for pid, inst in (("a", Listener()), ("b", FrameViewerPlugin())):
+        lp = LoadedPlugin(pid, "dir")
+        lp.instance, lp.enabled = inst, True
+        loader.plugins.append(lp)
+    loader.dispatch_frame_changed(7)
+    assert seen == [7]

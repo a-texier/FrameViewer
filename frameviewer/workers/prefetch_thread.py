@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : prechargement des frames suivantes (sources distantes)
 """Prefetch upcoming frames to reduce latency for remote media sources."""
 
 import cv2

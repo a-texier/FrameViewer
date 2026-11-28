@@ -1,3 +1,6 @@
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : tests du chargement, de la conversion et du dessin des annotations
 from __future__ import annotations
 
 

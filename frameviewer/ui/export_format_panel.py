@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-12
+#### Obj  : choix du format de sortie et de ses options
 """Choix du format de sortie, puis des options de ce format.
 
 Les options affichees dependent de la donnee d'entree (voir
@@ -94,10 +97,13 @@ class ExportFormatPanel(QtWidgets.QGroupBox):
         allow_copy=False,
         allow_stream_copy=False,
         formats=None,
+        show_fps=True,
         parent=None,
     ):
         super().__init__("Format et options", parent)
         self._content_fixed = sample is None
+        # False : la cadence est choisie ailleurs (une par morceau)
+        self._show_fps = show_fps
         self._dtype = sample.dtype if sample is not None else None
         form = QtWidgets.QFormLayout(self)
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
@@ -245,12 +251,25 @@ class ExportFormatPanel(QtWidgets.QGroupBox):
         return self._fmt.currentData()
 
     def offers(self, key):
-        return self._fmt.findData(key) >= 0
+        index = self._fmt.findData(key)
+        return index >= 0 and self._fmt.model().item(index).isEnabled()
+
+    def set_copy_allowed(self, allowed):
+        """Copie des fichiers / copie du flux : impossibles sur une sous-zone.
+        Les entrees sont grisees plutot que retirees (le traducteur des listes
+        suit les entrees par position)."""
+        for combo in (self._fmt, self._encoder):
+            index = combo.findData("copy")
+            if index < 0:
+                continue
+            combo.model().item(index).setEnabled(bool(allowed))
+            if not allowed and combo.currentIndex() == index:
+                combo.setCurrentIndex(0)  # la copie est toujours en dernier
+        self._refresh()
 
     def set_format(self, key):
-        index = self._fmt.findData(key)
-        if index >= 0:
-            self._fmt.setCurrentIndex(index)
+        if self.offers(key):
+            self._fmt.setCurrentIndex(self._fmt.findData(key))
 
     def spec(self):
         fmt = self.fmt()
@@ -304,7 +323,7 @@ class ExportFormatPanel(QtWidgets.QGroupBox):
         ffmpeg_encoder = is_video and encoder in ("h264", "h265")
         self._row(self._crf, ffmpeg_encoder)
         self._row(self._speed, ffmpeg_encoder)
-        self._row(self._fps_box, is_video and not stream_copy)
+        self._row(self._fps_box, is_video and not stream_copy and self._show_fps)
 
         if is_video:
             note = _ENCODER_NOTES.get(encoder, "")

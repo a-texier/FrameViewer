@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+#### Aurelien Texier
+#### Date : 2026-10-11
+#### Obj  : demo de liaison entre 2 vues (points cles)
 """DEMO inter-connexion inter-vues -- 2 vues (gauche/droite ou haut/bas).
 
 Relie des points appartes ENTRE DEUX VUES : un rond sur chaque vue + un trait
